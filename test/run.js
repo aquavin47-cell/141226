@@ -40,7 +40,11 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
   const t0 = 3_000_000;
   for (let i = 0; i < 12; i++)
     d.add(trade({ owner: `b${i}`, mcUsd: 50000 }), t0 + i * 100);
-  ok(d.stats.rejectedMc >= 1, 'MC >$20K ditolak');
+  ok(d.stats.rejectedMc >= 1, 'MC >$35K ditolak');
+  const d3 = new BurstDetector();
+  for (let i = 0; i < 12; i++)
+    d3.add(trade({ owner: `b${i}`, mcUsd: 3000 }), t0 + i * 100);
+  ok(d3.stats.rejectedMc >= 1, 'MC <$6K ditolak');
   const d2 = new BurstDetector();
   for (let i = 0; i < 12; i++)
     d2.add(trade({ owner: 'sama' }), t0 + i * 100);

@@ -11,7 +11,9 @@ hold median 61 detik, entry MC median ±$12K. Itu hasil wallet dia,
 
 ## Aturan terpasang
 
-- Universe: token lama MC **$2K–$20K** (konversi harga SOL polling
+- Universe: token lama MC **$6K–$35K** — band p10–p90 entry MC
+  choomr asli (7.217 trade terukur: p10 $6,2K, median $16,4K,
+  p90 $34,8K; di bawah $5K hanya 6,6% entry dia). Konversi harga SOL polling
   5 menit, fallback harga terakhir diketahui). Token/pool yang
   Create-nya teramati sesi ini (fresh launch / baru migrasi)
   dikecualikan **6 jam**.
@@ -77,7 +79,7 @@ jangan jadikan Helius endpoint utama.
   bolong tidak sama dengan hasil wallet choomr.
 - **Expectancy belum terbukti.** Fill paper = harga trade terakhir
   dikurangi biaya model 3%, bukan quote eksekusi nyata; slippage
-  MC $2–20K bisa lebih buruk. Validasi butuh ratusan sinyal
+  MC $6–35K bisa lebih buruk. Validasi butuh ratusan sinyal
   lintas jam, expectancy exit61 positif konsisten, stale rendah.
 - Umur token tidak diketahui persis: pengecualian fresh hanya
   untuk Create yang teramati sesi ini. Token lama yang pool-nya

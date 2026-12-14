@@ -6,7 +6,7 @@ export class BurstDetector {
     this.cfg = {
       windowSec: 60, minTrades: 10, minUniqueBuyers: 4, minBuyShare: 0.6,
       minNetBuySol: 1, maxMomentumPct: 35, confirmationSec: 3,
-      cooldownSec: 600, minMcUsd: 2000, maxMcUsd: 20000,
+      cooldownSec: 600, minMcUsd: 6000, maxMcUsd: 35000,
       maxTrackedKeys: 6000, idleSec: 180, ...cfg,
     };
     this.byKey = new Map();       // key -> trade[] (jendela bergeser)

@@ -5,7 +5,7 @@
 //
 // Play (dari analisis wallet choomr, 7.946 trade expectancy
 // +2,61%/trade — hasil wallet dia, BUKAN janji replikasi ini):
-// token lama MC $2K-$20K, ledakan aktivitas 60 detik (>=10 trade,
+// token lama MC $6K-$35K (p10-p90 entry choomr asli), ledakan aktivitas 60 detik (>=10 trade,
 // buyer unik >=4, buy share >=0,6, net buy >=1 SOL, momentum
 // <=+35%), konfirmasi 1 buy lanjutan <=3 detik, exit mekanis
 // 61 detik (30/90 pembanding shadow), biaya model 3%.
