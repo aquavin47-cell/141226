@@ -23,9 +23,21 @@ export class PaperEngine {
     this.closed = saved?.closed ?? [];
     // Agregat per exit shadow: {n, wins, sumNet, sumPnl, stale}
     this.agg = saved?.agg ?? {};
-    for (const sec of this.cfg.exitsShadowSec)
+    for (const sec of this.cfg.exitsShadowSec) {
       this.agg[sec] ||= { n: 0, wins: 0, sumNet: 0, sumPnl: 0, stale: 0 };
+      const a = this.agg[sec];
+      // Migrasi state lama: median butuh daftar net% per trade dan
+      // kalah/seri butuh hitungan seri. Turunkan dari posisi yang
+      // masih tersimpan; agregat n/wins/sumNet lama tetap otoritatif.
+      if (!Array.isArray(a.netPcts) || a.zeros == null) {
+        const kept = [...(saved?.closed ?? []), ...(saved?.open ?? [])]
+          .map(p => p.exits?.[sec]?.netPct).filter(v => v != null);
+        if (!Array.isArray(a.netPcts)) a.netPcts = kept;
+        if (a.zeros == null) a.zeros = kept.filter(v => v === 0).length;
+      }
+    }
     this.signals = saved?.signals ?? 0;
+    this.signalsToday = saved?.signalsToday ?? 0;
     // Shadow momentum cap: exit 61dtk sinyal lolos cap vs tertolak
     // cap (ditolak_momentum_cap), tanpa membuka posisi paper.
     // Expectancy kedua grup dibandingkan di Mini App supaya cap
@@ -52,7 +64,8 @@ export class PaperEngine {
     return { balanceSol: this.balanceSol, day: this.day, momentumCap,
       tradesToday: this.tradesToday, dailyPnlSol: this.dailyPnlSol,
       open: this.open, closed: this.closed.slice(-this.cfg.maxClosedKept),
-      agg: this.agg, signals: this.signals, rejectedRisk: this.rejectedRisk,
+      agg: this.agg, signals: this.signals, signalsToday: this.signalsToday,
+      rejectedRisk: this.rejectedRisk,
       shadowOpen: this.shadowOpen, shadowAgg: this.shadowAgg,
       seq: this._seq, lastResetAt: this.lastResetAt };
   }
@@ -68,8 +81,9 @@ export class PaperEngine {
     this.closed = [];
     this.agg = {};
     for (const sec of this.cfg.exitsShadowSec)
-      this.agg[sec] = { n: 0, wins: 0, sumNet: 0, sumPnl: 0, stale: 0 };
+      this.agg[sec] = { n: 0, wins: 0, zeros: 0, sumNet: 0, sumPnl: 0, stale: 0, netPcts: [] };
     this.signals = 0;
+    this.signalsToday = 0;
     this.shadowOpen = [];
     this.shadowAgg = {};
     for (const g of ['lolos_momentum_cap', 'ditolak_momentum_cap'])
@@ -82,7 +96,10 @@ export class PaperEngine {
   }
   _rollDay(now) {
     const d = wibDay(now);
-    if (d !== this.day) { this.day = d; this.tradesToday = 0; this.dailyPnlSol = 0; }
+    if (d !== this.day) {
+      this.day = d; this.tradesToday = 0; this.dailyPnlSol = 0;
+      this.signalsToday = 0;
+    }
   }
   // Sizing dua tingkat meniru conviction terukur choomr: dobel hanya
   // di MC kecil + momentum belum ekstrem. Inti conviction per token
@@ -96,6 +113,7 @@ export class PaperEngine {
   openSignal(sig, now = Date.now()) {
     this._rollDay(now);
     this.signals++;
+    this.signalsToday++;
     const reject = reason => {
       this.rejectedRisk[reason] = (this.rejectedRisk[reason] || 0) + 1;
       return { rejected: reason };
@@ -195,6 +213,8 @@ export class PaperEngine {
     const a = this.agg[sec];
     a.n++; a.sumNet += rec.netPct; a.sumPnl += rec.pnlSol;
     if (rec.netPct > 0) a.wins++;
+    else if (rec.netPct === 0) a.zeros = (a.zeros || 0) + 1;
+    (a.netPcts ||= []).push(rec.netPct);
     if (rec.stale) a.stale++;
     if (sec === this.cfg.exitMainSec) {
       this._rollDay(now);
@@ -280,14 +300,44 @@ export class PaperEngine {
     // Tanpa roll di sini, sesudah tengah malam WIB Mini App tetap
     // menampilkan PnL/trade kemarin berlabel hari ini.
     this._rollDay(now);
+    const median = vals => {
+      if (!vals?.length) return null;
+      const s = [...vals].sort((x, y) => x - y);
+      const m = Math.floor(s.length / 2);
+      return +(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2).toFixed(3);
+    };
     const exits = {};
     for (const sec of this.cfg.exitsShadowSec) {
       const a = this.agg[sec];
-      exits[`exit${sec}s`] = { n: a.n,
+      exits[`exit${sec}s`] = { n: a.n, wins: a.wins,
+        losses: a.n - a.wins - (a.zeros || 0), zeros: a.zeros || 0,
         wr: a.n ? +(a.wins / a.n).toFixed(3) : null,
         expectancyNetPct: a.n ? +(a.sumNet / a.n).toFixed(3) : null,
-        totalPnlSol: +a.sumPnl.toFixed(6), stale: a.stale };
+        expectancySolPerTrade: a.n ? +(a.sumPnl / a.n).toFixed(6) : null,
+        medianNetPct: median(a.netPcts),
+        totalPnlSol: +a.sumPnl.toFixed(6), stale: a.stale,
+        stalePct: a.n ? +(a.stale / a.n * 100).toFixed(1) : null };
     }
+    // Ringkasan satu sumber untuk blok keterangan Mini App: angka
+    // yang sama dengan dashboard, definisi dari trade tertutup
+    // exit utama, net sesudah biaya model.
+    const main = exits[`exit${this.cfg.exitMainSec}s`];
+    const summary = {
+      startBalanceSol: this.cfg.startBalanceSol,
+      totalPnlSol: +(this.balanceSol - this.cfg.startBalanceSol).toFixed(6),
+      closedTrades: main.n, wins: main.wins, losses: main.losses,
+      zeros: main.zeros, wrPct: main.wr == null ? null : +(main.wr * 100).toFixed(1),
+      expectancyNetPct: main.expectancyNetPct,
+      expectancySolPerTrade: main.expectancySolPerTrade,
+      medianNetPct: main.medianNetPct,
+      stale: main.stale, stalePct: main.stalePct,
+      signalsToday: this.signalsToday, signalsTotal: this.signals,
+      openPositions: this.open.filter(p => !p.exits[this.cfg.exitMainSec]).length,
+      dailyLossLimitSol: this.cfg.dailyLossLimitSol,
+      dailyProfitTargetSol: this.cfg.dailyProfitTargetSol,
+      roundTripCostPct: this.cfg.roundTripCostPct,
+      exitMainSec: this.cfg.exitMainSec,
+    };
     const momentumCap = {};
     for (const [g, a] of Object.entries(this.shadowAgg)) {
       momentumCap[g] = { signals: a.signals, n: a.n,
@@ -298,7 +348,8 @@ export class PaperEngine {
     }
     return { balanceSol: this.balanceSol, day: this.day, momentumCap,
       tradesToday: this.tradesToday, dailyPnlSol: this.dailyPnlSol,
-      signals: this.signals, rejectedRisk: this.rejectedRisk, exits,
+      signals: this.signals, signalsToday: this.signalsToday,
+      rejectedRisk: this.rejectedRisk, exits, summary,
       lastResetAt: this.lastResetAt };
   }
 }

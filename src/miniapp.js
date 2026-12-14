@@ -32,6 +32,9 @@ h3{margin:18px 0 6px;font-size:15px}
 .reset button{background:#2a1215;color:#f85149;border:1px solid #6e222b;border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer}
 .reset button:disabled{opacity:.4;cursor:not-allowed}
 .reset input{background:#0b0e13;color:#e6e9ee;border:1px solid #232b38;border-radius:8px;padding:8px;width:130px;font-size:14px}
+.summary{margin-top:18px;background:#10151e;border:1px solid #232b38;border-radius:10px;padding:10px 12px}
+.summary pre{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:13px;line-height:1.6;margin:8px 0;color:#e6e9ee}
+.summary button{background:#1f6feb;color:#fff;border:1px solid #1f6feb;border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer;font-weight:700}
 @media(min-width:900px){.nav{position:sticky;top:0;background:#0b0e13;padding:8px 0;z-index:2}}
 </style></head><body>
 <h2 style="margin:0">choomr shadow <span class="badge">PAPER — bukan uang sungguhan</span></h2>
@@ -48,6 +51,12 @@ h3{margin:18px 0 6px;font-size:15px}
 </div>
 <h3>Posisi terbuka</h3><div id="openList"></div>
 <h3>Terakhir ditutup (exit 61dtk)</h3><div id="closedList"></div>
+<div class="summary">
+<b>Keterangan ringkas</b> <span class="mono">salin lalu kirim ke Muse</span>
+<pre id="summaryText">memuat…</pre>
+<button id="copySummaryBtn" onclick="copySummary()">Salin keterangan</button>
+<span class="mono" id="copyMsg"></span>
+</div>
 <details><summary>Detail performa &amp; sinyal</summary><div id="capSummary" style="font-size:14px;margin:8px 0"></div><pre class="mono" id="detail" style="white-space:pre-wrap"></pre></details>
 <div class="reset">
 <div class="mono" id="lastReset">reset terakhir: belum pernah</div>
@@ -112,6 +121,53 @@ function tick(){
    :'target exit '+target+'dtk lewat '+(-left)+'dtk');
  });
 }
+// Keterangan ringkas siap salin: semua angka dari state yang sama
+// dengan dashboard (paper.summary + momentumCap), definisi jujur
+// trade tertutup exit utama, net sesudah biaya model.
+const sign=(n,d=4)=>n==null?'–':(n>0?'+':'')+fmt(n,d);
+const pct=n=>n==null?'–':sign(n,2)+'%';
+function summaryText(s){
+ const p=s.paper,m=p.summary||{},mc=p.momentumCap||{};
+ const when=new Date(s.updatedAt||Date.now()).toLocaleString('id-ID',
+  {day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Jakarta'});
+ const grp=g=>{const a=mc[g]||{};return (a.signals||0)+' sinyal/'+(a.n||0)+' exit'+(m.exitMainSec||61)+
+  ' exp '+(a.expectancyNetPct==null?'–':pct(a.expectancyNetPct));};
+ return [
+  'choomr shadow PAPER — '+when+' WIB',
+  'Saldo paper: '+fmt(p.balanceSol)+' SOL (awal '+fmt(m.startBalanceSol,2)+')',
+  'PnL hari ini: '+sign(p.dailyPnlSol)+' SOL · PnL total: '+sign(m.totalPnlSol)+' SOL',
+  'Trade tertutup: '+(m.closedTrades||0)+' (menang '+(m.wins||0)+' / kalah '+(m.losses||0)+
+   (m.zeros?' / seri '+m.zeros:'')+') · WR '+(m.wrPct==null?'–':fmt(m.wrPct,1)+'%'),
+  'Expectancy: '+pct(m.expectancyNetPct)+'/trade · '+sign(m.expectancySolPerTrade,6)+
+   ' SOL/trade · median '+pct(m.medianNetPct),
+  'Posisi terbuka: '+(m.openPositions||0)+' · Sinyal hari ini (lolos cap): '+(m.signalsToday||0)+
+   ' · Trade hari ini: '+p.tradesToday,
+  'Momentum cap +'+fmt(s.momentumCapPct,0)+'% shadow: lolos '+grp('lolos_momentum_cap')+
+   ' · ditolak '+grp('ditolak_momentum_cap'),
+  'Stale exit'+(m.exitMainSec||61)+': '+(m.stale||0)+'/'+(m.closedTrades||0)+
+   ' ('+(m.stalePct==null?'–':fmt(m.stalePct,1)+'%')+')',
+  'Batas hari ini: rugi maks '+fmt(m.dailyLossLimitSol,2)+' SOL · target +'+fmt(m.dailyProfitTargetSol,2)+' SOL',
+  'Reset terakhir: '+(p.lastResetAt?new Date(p.lastResetAt).toLocaleString('id-ID',{hour12:false,timeZone:'Asia/Jakarta'})+' WIB':'belum pernah'),
+  'Catatan: net sesudah biaya model '+fmt(m.roundTripCostPct,0)+'%, exit '+(m.exitMainSec||61)+'dtk, paper bukan uang sungguhan.',
+ ].join('\\n');
+}
+async function copySummary(){
+ const text=document.getElementById('summaryText').textContent;
+ const msg=document.getElementById('copyMsg');
+ try{
+  // Mini App di IP publik http: clipboard API bisa tidak tersedia,
+  // fallback textarea + execCommand.
+  if(navigator.clipboard&&window.isSecureContext) await navigator.clipboard.writeText(text);
+  else{
+   const ta=document.createElement('textarea');
+   ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
+   document.body.appendChild(ta);ta.select();
+   const ok=document.execCommand('copy');ta.remove();
+   if(!ok) throw new Error('copy ditolak browser');
+  }
+  msg.textContent='tersalin';
+ }catch(e){msg.textContent='gagal salin: '+e.message+' — blok teksnya manual';}
+}
 function askReset(){document.getElementById('resetConfirm').style.display='';document.getElementById('resetText').focus();}
 function cancelReset(){document.getElementById('resetConfirm').style.display='none';document.getElementById('resetText').value='';document.getElementById('resetGo').disabled=true;}
 async function doReset(){
@@ -124,7 +180,12 @@ async function doReset(){
   cancelReset(); load();
  }catch(e){msg.textContent='gagal reset: '+e.message;}
 }
+let loadInFlight=false;
 async function load(){
+ // Polling 3dtk tidak boleh tumpang tindih: fetch lambat yang
+ // selesai belakangan bisa menimpa data lebih baru.
+ if(loadInFlight) return;
+ loadInFlight=true;
  const t0=Date.now();
  try{
   const s=await (await fetch('/api/state',{cache:'no-store'})).json();
@@ -167,10 +228,12 @@ async function load(){
   document.getElementById('detail').textContent=JSON.stringify(
    {exit:s.paper.exits,momentumCap:mc,detector:s.detector,rejectedRisk:s.paper.rejectedRisk,
     rejectedFresh:s.rejectedFresh,recentSignals:s.recentSignals},null,1);
+  const st=document.getElementById('summaryText'),txt=summaryText(s);
+  if(st.textContent!==txt) st.textContent=txt;
   tick();
  }catch(e){
   refreshError=e.message;tick();
- }
+ }finally{loadInFlight=false;}
 }
 load();setInterval(load,3000);
 tick();setInterval(tick,1000);

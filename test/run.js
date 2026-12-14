@@ -286,4 +286,67 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
     && sevs[0].priceSource === 'pool_reserves_spot',
     'harga pumpswap spot reserves efektif, bukan harga eksekusi berfee');
 }
+// --- Keterangan ringkas: agregat WR/expectancy/median/stale ---
+{
+  const p = new PaperEngine({ startBalanceSol: 10, maxOpenPositions: 10 });
+  const t0 = Date.now();
+  const mk = (k, price) => ({ key: k, mint: k, venue: 'pumpswap',
+    entryPriceSol: 1e-7, mcUsd: 10000, momentumPct: 0, trades60: 12,
+    uniqueBuyers: 6, netBuySol: 3 });
+  // 4 trade tertutup exit61: net +7, -13, +17, -3 (biaya 3%).
+  const exits = [['S1', 1.1e-7], ['S2', 0.9e-7], ['S3', 1.2e-7], ['S4', 1.0e-7]];
+  for (const [k] of exits) p.openSignal(mk(k), t0);
+  for (const [k, price] of exits)
+    p.onTrade(trade({ key: k, mint: k, priceSol: price }), t0 + 61000);
+  const m = p.stats(t0 + 62000).summary;
+  ok(m.closedTrades === 4 && m.wins === 2 && m.losses === 2 && m.wrPct === 50,
+    'summary: 4 tertutup, menang 2 kalah 2, WR 50%');
+  ok(Math.abs(m.expectancyNetPct - 2) < 0.01, 'summary expectancy +2%/trade');
+  ok(Math.abs(m.medianNetPct - 2) < 0.01, 'summary median net +2% (genap: rata-rata tengah)');
+  ok(m.signalsToday === 4 && m.signalsTotal === 4, 'summary sinyal hari ini');
+  ok(m.openPositions === 0 && m.stale === 0 && m.stalePct === 0, 'summary posisi terbuka + stale');
+  ok(Math.abs(m.totalPnlSol - (p.balanceSol - 10)) < 1e-9
+    && Math.abs(m.expectancySolPerTrade - m.totalPnlSol / 4) < 1e-6,
+    'summary PnL total dan expectancy SOL/trade konsisten saldo');
+  ok(m.dailyLossLimitSol === 0.2 && m.dailyProfitTargetSol === 1,
+    'summary batas rugi/target hari ini');
+  // Restore: median dan sinyal hari ini bertahan dari state.
+  const p2 = new PaperEngine({ startBalanceSol: 10 }, p.serialize(t0 + 62000));
+  const m2 = p2.stats(t0 + 63000).summary;
+  ok(m2.medianNetPct === m.medianNetPct && m2.signalsToday === 4
+    && m2.closedTrades === 4, 'summary restore dari state');
+  // Rollover tengah malam WIB: sinyal/trade/PnL hari ini nol lagi,
+  // agregat total tidak ikut nol.
+  const besok = t0 + 24 * 3600e3;
+  const m3 = p.stats(besok).summary;
+  ok(m3.signalsToday === 0 && p.tradesToday === 0 && p.dailyPnlSol === 0
+    && m3.closedTrades === 4, 'rollover WIB: harian nol, total tetap');
+  // Reset: semua agregat keterangan nol.
+  p.reset(besok);
+  const m4 = p.stats(besok).summary;
+  ok(m4.closedTrades === 0 && m4.wrPct === null && m4.expectancyNetPct === null
+    && m4.medianNetPct === null && m4.signalsToday === 0 && m4.totalPnlSol === 0,
+    'reset: summary nol semua, WR/expectancy kosong jujur');
+  // State lama tanpa netPcts/zeros/signalsToday: migrasi tidak crash.
+  const lama = p2.serialize(t0 + 64000);
+  delete lama.agg[61].netPcts; delete lama.agg[61].zeros;
+  delete lama.signalsToday;
+  const pLama = new PaperEngine({ startBalanceSol: 10 }, lama);
+  ok(pLama.stats(t0 + 65000).summary.medianNetPct === m.medianNetPct,
+    'migrasi state lama: median diturunkan dari posisi tersimpan');
+}
+// --- Mini App: blok keterangan + tombol salin + guard polling ---
+{
+  const html = renderMiniApp();
+  ok(html.includes('Keterangan ringkas') && html.includes('id="summaryText"')
+    && html.includes('Salin keterangan') && html.includes('copySummary'),
+    'UI blok keterangan ringkas + tombol salin');
+  ok(html.includes('Expectancy:') && html.includes('Sinyal hari ini (lolos cap)')
+    && html.includes('Stale exit') && html.includes('Reset terakhir:')
+    && html.includes('biaya model'),
+    'isi keterangan: expectancy, sinyal, stale, reset, catatan biaya');
+  ok(html.includes('loadInFlight'), 'polling tidak tumpang tindih');
+  ok((html.match(/setInterval\(/g) || []).length === 2,
+    'tetap hanya dua interval sesudah blok keterangan');
+}
 console.log(`test PASS ${n} check`);

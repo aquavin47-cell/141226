@@ -50,6 +50,15 @@ hold median 61 detik, entry MC median ±$12K. Itu hasil wallet dia,
   performa & sinyal dilipat) + sub menu **Orders** berisi detail
   open/close: MC entry→sekarang/exit, size, umur/hold, trigger
   burst, hasil net, stale, pembanding exit 30/90dtk. Badge PAPER.
+  Jam WIB dan umur/hitung mundur exit berjalan tiap detik.
+- Blok **Keterangan ringkas** di Dashboard: teks siap salin
+  (tombol **Salin keterangan**) berisi jam WIB, saldo, PnL
+  hari ini/total, trade tertutup menang/kalah, WR, expectancy
+  %/SOL per trade, median, posisi terbuka, sinyal hari ini,
+  lolos vs ditolak momentum cap, stale %, batas rugi/target,
+  reset terakhir. Angka dari agregat yang sama dengan dashboard;
+  WR/expectancy/median dari trade tertutup exit 61dtk, net
+  sesudah biaya model 3%.
 - Tombol **Reset data** di bawah detail performa Dashboard:
   konfirmasi dua langkah (klik, lalu ketik `RESET`) mengosongkan
   semua data paper mulai dari 0 — saldo balik 0,5 SOL, posisi
