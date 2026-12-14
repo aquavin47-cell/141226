@@ -35,6 +35,7 @@ h3{margin:18px 0 6px;font-size:15px}
 @media(min-width:900px){.nav{position:sticky;top:0;background:#0b0e13;padding:8px 0;z-index:2}}
 </style></head><body>
 <h2 style="margin:0">choomr shadow <span class="badge">PAPER — bukan uang sungguhan</span></h2>
+<div class="mono" id="clock" style="font-size:15px;color:#e6e9ee">--:--:-- WIB</div>
 <div class="mono" id="feed">memuat…</div>
 <div class="mono" id="updated">update terakhir: –</div>
 <div class="nav"><button id="tabDash" class="on" onclick="showTab('dash')">Dashboard</button><button id="tabOrders" onclick="showTab('orders')">Orders</button></div>
@@ -81,6 +82,36 @@ const trig=t=>'burst '+fmt(t.trades60,0)+' trade · buyer unik '+fmt(t.uniqueBuy
 const shadow=o=>Object.entries(o.shadowExits||{}).map(([sec,e])=>
  'exit '+sec+'dtk '+fmt(e.netPct,2)+'%'+(e.stale?' (stale)':'')).join(' · ');
 const cls=n=>n>0?'pos':n<0?'neg':'';
+// Detik berjalan: satu interval tick 1dtk untuk jam WIB, penanda
+// update, dan umur/hitung mundur posisi. Re-render polling hanya
+// mengganti elemen [data-opened-at]; tick membaca DOM segar tiap
+// detik, jadi tidak ada interval per posisi yang bocor/duplikat.
+// serverOffsetMs menyelaraskan jam klien ke updatedAt server.
+let serverOffsetMs=0,lastUpdateClientMs=null,lastUpdateServerMs=null,refreshError='';
+const serverNowMs=()=>Date.now()+serverOffsetMs;
+const wibTime=ms=>new Date(ms).toLocaleTimeString('id-ID',{hour12:false,timeZone:'Asia/Jakarta'});
+function tick(){
+ const nowMs=serverNowMs();
+ document.getElementById('clock').textContent=wibTime(nowMs)+' WIB';
+ const u=document.getElementById('updated');
+ if(lastUpdateClientMs!=null){
+  const ago=Math.max(0,Math.floor((Date.now()-lastUpdateClientMs)/1000));
+  u.textContent=(refreshError?'⚠ gagal refresh ('+refreshError+') · ':'')+
+   'update terakhir: '+wibTime(lastUpdateServerMs)+' WIB · '+ago+' detik lalu · refresh otomatis 3dtk';
+  u.className='mono '+(refreshError?'neg':'pos');
+ }else if(refreshError){
+  u.textContent='⚠ gagal refresh ('+refreshError+') — mencoba lagi 3dtk…';
+  u.className='mono neg';
+ }
+ document.querySelectorAll('[data-opened-at]').forEach(el=>{
+  const opened=+el.dataset.openedAt,target=+el.dataset.exitTarget||61;
+  if(!opened) return;
+  const age=Math.max(0,Math.floor((nowMs-opened)/1000)),left=target-age;
+  el.textContent='umur '+age+'dtk · '+(left>0
+   ?'exit '+target+'dtk dalam '+left+'dtk'
+   :'target exit '+target+'dtk lewat '+(-left)+'dtk');
+ });
+}
 function askReset(){document.getElementById('resetConfirm').style.display='';document.getElementById('resetText').focus();}
 function cancelReset(){document.getElementById('resetConfirm').style.display='none';document.getElementById('resetText').value='';document.getElementById('resetGo').disabled=true;}
 async function doReset(){
@@ -94,8 +125,12 @@ async function doReset(){
  }catch(e){msg.textContent='gagal reset: '+e.message;}
 }
 async function load(){
+ const t0=Date.now();
  try{
   const s=await (await fetch('/api/state',{cache:'no-store'})).json();
+  const t1=Date.now();
+  if(s.updatedAt) serverOffsetMs=s.updatedAt-(t0+t1)/2;
+  lastUpdateClientMs=t1;lastUpdateServerMs=s.updatedAt||serverNowMs();refreshError='';
   document.getElementById('feed').textContent=
    'feed '+s.endpoint+' · notifikasi '+s.notifications+' · trade terdecode '+s.trades+
    ' · SOL $'+fmt(s.solUsd,2)+(s.solPriceStale?' (BASI '+fmt(s.solUsdAgeSec,0)+'dtk, sinyal ditahan)':'')+' · sinyal '+s.paper.signals;
@@ -107,13 +142,13 @@ async function load(){
   document.getElementById('open').textContent=s.openPositions.length;
   document.getElementById('openList').innerHTML=s.openPositions.map(p=>
    '<div class="row"><span>'+p.label+' <span class="mono">'+p.venue+' MC sekarang '+usd(p.mcUsd)+' (entry '+usd(p.mcEntryUsd)+')</span></span>'+
-   '<span>size '+p.sizeSol+' SOL · umur '+p.ageSec+'dtk</span></div>').join('')||'<div class="row">tidak ada</div>';
+   '<span>size '+p.sizeSol+' SOL · <span data-opened-at="'+p.openedAt+'" data-exit-target="'+p.exitTargetSec+'">umur '+p.ageSec+'dtk</span></span></div>').join('')||'<div class="row">tidak ada</div>';
   document.getElementById('closedList').innerHTML=s.closedTrades.map(p=>
    '<div class="row"><span>'+p.label+' <span class="mono">'+p.venue+'</span></span>'+
    '<span class="'+cls(p.netPct)+'">'+fmt(p.netPct,2)+'% · '+fmt(p.pnlSol)+' SOL'+(p.stale?' (stale)':'')+'</span></div>').join('')||'<div class="row">belum ada</div>';
   const od=s.orders||{open:[],closed:[]};
   document.getElementById('ordersOpen').innerHTML=od.open.map(p=>
-   '<div class="order"><b>'+p.label+'</b> <span class="mono">'+p.venue+'</span> · size '+p.sizeSol+' SOL · umur '+p.ageSec+'dtk'+
+   '<div class="order"><b>'+p.label+'</b> <span class="mono">'+p.venue+'</span> · size '+p.sizeSol+' SOL · <span data-opened-at="'+p.openedAt+'" data-exit-target="'+p.exitTargetSec+'">umur '+p.ageSec+'dtk</span>'+
    '<div class="sub">MC entry '+usd(p.mcEntryUsd)+' → sekarang '+usd(p.mcNowUsd)+'<br>'+trig(p.trigger)+
    '<br>target exit '+p.exitTargetSec+'dtk</div></div>').join('')||'<div class="row">tidak ada</div>';
   document.getElementById('ordersClosed').innerHTML=od.closed.map(p=>
@@ -132,17 +167,13 @@ async function load(){
   document.getElementById('detail').textContent=JSON.stringify(
    {exit:s.paper.exits,momentumCap:mc,detector:s.detector,rejectedRisk:s.paper.rejectedRisk,
     rejectedFresh:s.rejectedFresh,recentSignals:s.recentSignals},null,1);
-  const now=new Date();
-  document.getElementById('updated').textContent='update terakhir: '+
-   now.toLocaleTimeString('id-ID',{hour12:false,timeZone:'Asia/Jakarta'})+' WIB · refresh otomatis 3dtk';
-  document.getElementById('updated').className='mono pos';
+  tick();
  }catch(e){
-  const u=document.getElementById('updated');
-  u.textContent='⚠ gagal refresh ('+e.message+') — data di atas bisa basi, mencoba lagi 3dtk…';
-  u.className='mono neg';
+  refreshError=e.message;tick();
  }
 }
 load();setInterval(load,3000);
+tick();setInterval(tick,1000);
 </script></body></html>`;
 }
 

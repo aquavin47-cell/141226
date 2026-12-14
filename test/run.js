@@ -194,6 +194,12 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
   const html = renderMiniApp();
   ok(html.includes('Reset data') && html.includes("confirm:'RESET'")
     && html.includes('reset terakhir'), 'UI tombol reset + konfirmasi ketik RESET');
+  ok(html.includes('id="clock"') && html.includes('setInterval(tick,1000)')
+    && html.includes('data-opened-at') && html.includes('detik lalu')
+    && html.includes("timeZone:'Asia/Jakarta'"),
+    'UI detik berjalan: jam WIB, umur posisi, penanda update');
+  ok((html.match(/setInterval\(/g) || []).length === 2,
+    'hanya dua interval: polling 3dtk + tick 1dtk, tidak bocor per posisi');
   let resets = 0;
   const srv = startMiniAppServer({ port: 0,
     stateJson: () => ({ ok: true }),

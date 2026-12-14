@@ -229,6 +229,8 @@ function stateJson() {
           ? Math.round(p.mcUsd * p.lastPriceSol / p.entryPriceSol) : null),
       mcEntryUsd: p.mcUsd != null ? Math.round(p.mcUsd) : null,
       sizeSol: p.sizeSol, ageSec: Math.round((now - p.openedAt) / 1000),
+      // Untuk detik berjalan di Mini App (umur + hitung mundur exit).
+      openedAt: p.openedAt, exitTargetSec: cfg.exit_main_sec,
     })),
     // Termasuk posisi yang exit61-nya sudah tutup tapi masih
     // menunggu shadow 90dtk di array open — versi lama hanya
