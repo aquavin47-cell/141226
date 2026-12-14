@@ -9,8 +9,9 @@
 // buyer unik >=4, buy share >=0,6, net buy >=1 SOL, momentum
 // <=+35%), konfirmasi 1 buy lanjutan <=3 detik, exit mekanis
 // 61 detik (30/90 pembanding shadow), biaya model 3%.
-// Size tetap 0,1 SOL per entry (keputusan user). Conviction
-// sizing choomr tidak ditiru.
+// Sizing dua tingkat: 0,1 SOL, dobel 0,2 hanya MC <$15K +
+// momentum belum ekstrem (conviction terukur; inti seleksi per
+// token dia tidak tertiru).
 //
 // Stream: logsSubscribe pump.fun + PumpSwap, commitment confirmed
 // (anti duplikat processed), decode event dari log tanpa
@@ -81,7 +82,9 @@ const detector = new BurstDetector({
 });
 const paper = new PaperEngine({
   exitMainSec: cfg.exit_main_sec, exitsShadowSec: cfg.exits_shadow_sec,
-  roundTripCostPct: cfg.round_trip_cost_pct, sizeSol: cfg.size_sol,
+  roundTripCostPct: cfg.round_trip_cost_pct, sizeBaseSol: cfg.size_base_sol,
+  sizeDoubleSol: cfg.size_double_sol, sizeDoubleMaxMcUsd: cfg.size_double_max_mc_usd,
+  sizeDoubleMaxMomentumPct: cfg.size_double_max_momentum_pct,
   startBalanceSol: cfg.paper_start_balance_sol,
   maxOpenPositions: cfg.max_open_positions, maxTradesPerDay: cfg.max_trades_per_day,
   dailyLossLimitSol: cfg.daily_loss_limit_sol,
@@ -300,8 +303,8 @@ if (DEMO) {
   if (paper.signals !== 1 || paper.open.length !== 1) {
     console.error('DEMO FAIL sinyal', paper.signals, detector.stats); process.exit(1);
   }
-  if (paper.open[0].sizeSol !== cfg.size_sol) {
-    console.error('DEMO FAIL size tetap', paper.open[0].sizeSol); process.exit(1);
+  if (paper.open[0].sizeSol !== cfg.size_double_sol) {
+    console.error('DEMO FAIL sizing dobel', paper.open[0].sizeSol); process.exit(1);
   }
   // Exit 61dtk harga +10% -> net +7% sesudah biaya 3%.
   processTrade({ key, mint: key, venue: 'pumpswap', owner: 'buyerY',
@@ -311,11 +314,11 @@ if (DEMO) {
   if (!ex || Math.abs(ex.netPct - 7) > 0.01) {
     console.error('DEMO FAIL exit61', ex); process.exit(1);
   }
-  console.log('[choomr] DEMO PASS burst terkonfirmasi, size tetap 0,1 SOL, exit61 net +7% (gross +10% - biaya 3%), PAPER dipaksa');
+  console.log('[choomr] DEMO PASS burst terkonfirmasi, sizing dobel 0,2 SOL, exit61 net +7% (gross +10% - biaya 3%), PAPER dipaksa');
   process.exit(0);
 }
 
-console.log(`[choomr] mulai: PAPER dipaksa (tanpa jalur live), token lama MC $${cfg.min_mc_usd}-$${cfg.max_mc_usd}, burst ${cfg.window_sec}dtk >=${cfg.min_trades} trade/buyer unik >=${cfg.min_unique_buyers}/buy share >=${cfg.min_buy_share}/net buy >=${cfg.min_net_buy_sol} SOL/momentum <=${cfg.max_momentum_pct}%, konfirmasi 1 buy <=${cfg.confirmation_sec}dtk, fresh/migrasi sesi ini dikecualikan ${cfg.fresh_exclude_sec / 3600} jam, exit ${cfg.exit_main_sec}dtk utama (${cfg.exits_shadow_sec.join('/')} shadow), biaya ${cfg.round_trip_cost_pct}%, size tetap ${cfg.size_sol} SOL, maks ${cfg.max_open_positions} posisi/${cfg.max_trades_per_day} trade hari/rugi ${cfg.daily_loss_limit_sol} SOL/target +${cfg.daily_profit_target_sol} SOL, endpoint ${endpoints[0].label}`);
+console.log(`[choomr] mulai: PAPER dipaksa (tanpa jalur live), token lama MC $${cfg.min_mc_usd}-$${cfg.max_mc_usd}, burst ${cfg.window_sec}dtk >=${cfg.min_trades} trade/buyer unik >=${cfg.min_unique_buyers}/buy share >=${cfg.min_buy_share}/net buy >=${cfg.min_net_buy_sol} SOL/momentum <=${cfg.max_momentum_pct}%, konfirmasi 1 buy <=${cfg.confirmation_sec}dtk, fresh/migrasi sesi ini dikecualikan ${cfg.fresh_exclude_sec / 3600} jam, exit ${cfg.exit_main_sec}dtk utama (${cfg.exits_shadow_sec.join('/')} shadow), biaya ${cfg.round_trip_cost_pct}%, size ${cfg.size_base_sol}/${cfg.size_double_sol} SOL, maks ${cfg.max_open_positions} posisi/${cfg.max_trades_per_day} trade hari/rugi ${cfg.daily_loss_limit_sol} SOL/target +${cfg.daily_profit_target_sol} SOL, endpoint ${endpoints[0].label}`);
 pollSolPrice();
 setInterval(pollSolPrice, cfg.sol_price_poll_sec * 1000);
 setInterval(() => { // sweep exit + cleanup + simpan state

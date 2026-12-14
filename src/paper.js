@@ -9,7 +9,8 @@ export class PaperEngine {
   constructor(cfg = {}, saved = null) {
     this.cfg = {
       exitMainSec: 61, exitsShadowSec: [30, 61, 90], roundTripCostPct: 3,
-      sizeSol: 0.1, startBalanceSol: 0.5,
+      sizeBaseSol: 0.1, sizeDoubleSol: 0.2, sizeDoubleMaxMcUsd: 15000,
+      sizeDoubleMaxMomentumPct: 15, startBalanceSol: 0.5,
       maxOpenPositions: 3, maxTradesPerDay: 50,
       dailyLossLimitSol: 0.2, dailyProfitTargetSol: 1,
       exitGraceSec: 10, stalePriceAgeSec: 10, maxClosedKept: 500, ...cfg,
@@ -39,9 +40,14 @@ export class PaperEngine {
     const d = wibDay(now);
     if (d !== this.day) { this.day = d; this.tradesToday = 0; this.dailyPnlSol = 0; }
   }
-  // Size tetap 0,1 SOL per entry (keputusan user 2026-12-14).
-  // Conviction sizing choomr tidak ditiru (lihat README).
-  sizeFor() { return this.cfg.sizeSol; }
+  // Sizing dua tingkat meniru conviction terukur choomr: dobel hanya
+  // di MC kecil + momentum belum ekstrem. Inti conviction per token
+  // dia tidak tertiru (lihat README).
+  sizeFor(sig) {
+    return (sig.mcUsd < this.cfg.sizeDoubleMaxMcUsd
+      && sig.momentumPct <= this.cfg.sizeDoubleMaxMomentumPct)
+      ? this.cfg.sizeDoubleSol : this.cfg.sizeBaseSol;
+  }
   // Kembalikan {opened: posisi} atau {rejected: alasan}.
   openSignal(sig, now = Date.now()) {
     this._rollDay(now);

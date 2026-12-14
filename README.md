@@ -24,8 +24,8 @@ hold median 61 detik, entry MC median ±$12K. Itu hasil wallet dia,
   entry di harga trade konfirmasi. Cooldown 600 detik/token.
 - Exit mekanis **61 detik** (order paper), pembanding shadow
   30/90 detik dari sinyal yang sama. Biaya model **3%** pulang-pergi.
-- Size tetap **0,1 SOL** per entry, rata untuk semua sinyal
-  (keputusan user 2026-12-14; sizing dobel dihapus).
+- Sizing dua tingkat meniru conviction terukur: **0,1 SOL**, dobel
+  **0,2 SOL** hanya bila MC <$15K dan momentum ≤+15%.
 - Risk: maks 3 posisi, 50 trade/hari, berhenti entry bila rugi
   harian 0,2 SOL atau profit harian +1 SOL (hari WIB).
 - State persisten atomik di `data/state.json`, log `data/choomr.jsonl`,
@@ -71,8 +71,7 @@ jangan jadikan Helius endpoint utama.
 - **Conviction sizing inti choomr tidak tertiru.** Size besar dia
   expectancy +5,90% vs size kecil +1,72%, dan aturan mekanis
   terbaik dari fitur kita hanya menangkap <15% keunggulan itu.
-  Bot ini memakai size rata 0,1 SOL, jadi keunggulan sizing
-  itu sengaja tidak ditiru.
+  Bot ini meniru dua tingkat size saja.
 - **RPC publik bisa putus/throttle.** Notifikasi hilang = burst
   tidak terlihat = sinyal hilang. Angka paper dari feed yang
   bolong tidak sama dengan hasil wallet choomr.

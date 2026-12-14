@@ -61,16 +61,16 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
     mcUsd: 10000, momentumPct: 5, trades60: 12, uniqueBuyers: 6, netBuySol: 3 };
   const t0 = Date.now();
   const r = p.openSignal(sig, t0);
-  ok(r.opened && r.opened.sizeSol === 0.1, 'size tetap 0,1 SOL');
+  ok(r.opened && r.opened.sizeSol === 0.2, 'sizing dobel MC kecil momentum rendah');
   ok(p.openSignal(sig, t0).rejected === 'posisi_sama_terbuka', 'posisi sama ditolak');
   const closed = p.onTrade(trade({ priceSol: 1.1e-7 }), t0 + 62000);
   const ex61 = closed.find(e => e.sec === 61);
   ok(ex61 && Math.abs(ex61.netPct - 7) < 0.01, 'exit61 net +7%');
-  ok(Math.abs(p.dailyPnlSol - 0.007) < 1e-9, 'PnL harian dari exit61');
+  ok(Math.abs(p.dailyPnlSol - 0.014) < 1e-9, 'PnL harian dari exit61');
   ok(p.stats().exits.exit30s.n === 1 && p.stats().exits.exit90s.n === 0, 'shadow 30 jalan, 90 belum');
-  // Size rata: MC/momentum apa pun tetap 0,1 SOL.
-  ok(p.sizeFor({ mcUsd: 18000, momentumPct: 5 }) === 0.1, 'size rata MC besar');
-  ok(p.sizeFor({ mcUsd: 5000, momentumPct: 0 }) === 0.1, 'size rata MC kecil');
+  // Size base bila MC besar / momentum ekstrem.
+  ok(p.sizeFor({ mcUsd: 18000, momentumPct: 5 }) === 0.1, 'size base MC >=$15K');
+  ok(p.sizeFor({ mcUsd: 10000, momentumPct: 20 }) === 0.1, 'size base momentum ekstrem');
 }
 // --- Paper: stale sweep + batas harian ---
 {
