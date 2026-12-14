@@ -195,6 +195,46 @@ function stateJson() {
     recentSignals: recentSignals.map(s => ({ venue: s.venue,
       label: trunc(s.mint || s.key), mcUsd: Math.round(s.mcUsd),
       trades60: s.trades60, uniqueBuyers: s.uniqueBuyers, at: s.at })),
+    // Sub menu Orders: detail open/close. Posisi lama (sebelum
+    // pencatatan buyShare/MC exit) tampil dengan field null/ turunan.
+    orders: (() => {
+      const main = cfg.exit_main_sec;
+      const detail = p => {
+        const ex = p.exits[main] || null;
+        const shadow = {};
+        for (const sec of cfg.exits_shadow_sec)
+          if (sec !== main && p.exits[sec])
+            shadow[sec] = { netPct: p.exits[sec].netPct, stale: p.exits[sec].stale };
+        return {
+          id: p.id, label: trunc(p.mint || p.key), mint: p.mint || null,
+          venue: p.venue, sizeSol: p.sizeSol, openedAt: p.openedAt,
+          ageSec: Math.round((now - p.openedAt) / 1000),
+          mcEntryUsd: p.mcUsd != null ? Math.round(p.mcUsd) : null,
+          mcNowUsd: p.lastMcUsd != null ? Math.round(p.lastMcUsd)
+            : (p.mcUsd && p.entryPriceSol && p.lastPriceSol
+              ? Math.round(p.mcUsd * p.lastPriceSol / p.entryPriceSol) : null),
+          trigger: { trades60: p.trades60 ?? null,
+            uniqueBuyers: p.uniqueBuyers ?? null,
+            buyShare: p.buyShare ?? null,
+            netBuySol: p.netBuySol ?? null,
+            momentumPct: p.momentumPct ?? null },
+          exitTargetSec: main,
+          exit: ex ? { netPct: ex.netPct, grossPct: ex.grossPct,
+            pnlSol: ex.pnlSol, holdSec: ex.holdSec, stale: ex.stale,
+            mcExitUsd: ex.mcExitUsd ?? (p.mcUsd && p.entryPriceSol && ex.priceSol
+              ? Math.round(p.mcUsd * ex.priceSol / p.entryPriceSol) : null),
+            at: ex.at } : null,
+          shadowExits: shadow,
+        };
+      };
+      const all = [...paper.closed, ...paper.open];
+      return {
+        open: paper.open.filter(p => !p.exits[main]).map(detail),
+        closed: all.filter(p => p.exits[main])
+          .sort((a, b) => b.exits[main].at - a.exits[main].at)
+          .slice(0, 100).map(detail),
+      };
+    })(),
   };
 }
 

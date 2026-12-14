@@ -62,16 +62,22 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
 {
   const p = new PaperEngine();
   const sig = { key: 'K1', mint: 'K1', venue: 'pumpswap', entryPriceSol: 1e-7,
-    mcUsd: 10000, momentumPct: 5, trades60: 12, uniqueBuyers: 6, netBuySol: 3 };
+    mcUsd: 10000, momentumPct: 5, trades60: 12, uniqueBuyers: 6, buyShare: 0.75, netBuySol: 3 };
   const t0 = Date.now();
   const r = p.openSignal(sig, t0);
   ok(r.opened && r.opened.sizeSol === 0.2, 'sizing dobel MC kecil momentum rendah');
   ok(p.openSignal(sig, t0).rejected === 'posisi_sama_terbuka', 'posisi sama ditolak');
-  const closed = p.onTrade(trade({ priceSol: 1.1e-7 }), t0 + 62000);
+  const closed = p.onTrade(trade({ priceSol: 1.1e-7, mcUsd: undefined }), t0 + 62000);
   const ex61 = closed.find(e => e.sec === 61);
   ok(ex61 && Math.abs(ex61.netPct - 7) < 0.01, 'exit61 net +7%');
   ok(Math.abs(p.dailyPnlSol - 0.014) < 1e-9, 'PnL harian dari exit61');
   ok(p.stats().exits.exit30s.n === 1 && p.stats().exits.exit90s.n === 0, 'shadow 30 jalan, 90 belum');
+  ok(r.opened.buyShare === 0.75, 'buyShare trigger tersimpan untuk Orders');
+  ok(ex61.mcExitUsd === 11000, 'MC exit turunan rasio harga tersimpan');
+  const pMc = new PaperEngine();
+  const rMc = pMc.openSignal({ ...sig, key: 'K9', mint: 'K9' }, t0);
+  pMc.onTrade(trade({ key: 'K9', mint: 'K9', priceSol: 1.2e-7, mcUsd: 12345 }), t0 + 5000);
+  ok(rMc.opened.lastMcUsd === 12345, 'MC sekarang dari trade terakhir tersimpan');
   // Size base bila MC besar / momentum ekstrem.
   ok(p.sizeFor({ mcUsd: 18000, momentumPct: 5 }) === 0.1, 'size base MC >=$15K');
   ok(p.sizeFor({ mcUsd: 10000, momentumPct: 20 }) === 0.1, 'size base momentum ekstrem');

@@ -67,15 +67,17 @@ export class PaperEngine {
       id: ++this._seq, key: sig.key, mint: sig.mint || null, pool: sig.pool || null,
       venue: sig.venue, entryPriceSol: sig.entryPriceSol, mcUsd: sig.mcUsd,
       momentumPct: sig.momentumPct, trades60: sig.trades60,
-      uniqueBuyers: sig.uniqueBuyers, netBuySol: sig.netBuySol,
+      uniqueBuyers: sig.uniqueBuyers, buyShare: sig.buyShare ?? null,
+      netBuySol: sig.netBuySol,
       sizeSol: this.sizeFor(sig), openedAt: now,
-      lastPriceSol: sig.entryPriceSol, lastTradeAt: now, exits: {},
+      lastPriceSol: sig.entryPriceSol, lastMcUsd: sig.mcUsd ?? null,
+      lastTradeAt: now, exits: {},
     };
     this.open.push(pos);
     this.tradesToday++;
     return { opened: pos };
   }
-  _closeExit(pos, sec, priceSol, priceAt, now) {
+  _closeExit(pos, sec, priceSol, priceAt, now, mcUsd = null) {
     const grossPct = (priceSol / pos.entryPriceSol - 1) * 100;
     const netPct = grossPct - this.cfg.roundTripCostPct;
     const deadline = pos.openedAt + sec * 1000;
@@ -86,6 +88,11 @@ export class PaperEngine {
       pnlSol: +(pos.sizeSol * netPct / 100).toFixed(6),
       holdSec: +((priceAt - pos.openedAt) / 1000).toFixed(1),
       stale: priceAgeSec > this.cfg.stalePriceAgeSec,
+      // MC exit: dari trade penutup bila ada, selain itu turunan
+      // rasio harga dari MC entry (label jujur di Mini App).
+      mcExitUsd: mcUsd != null ? Math.round(mcUsd)
+        : (pos.mcUsd && pos.entryPriceSol
+          ? Math.round(pos.mcUsd * priceSol / pos.entryPriceSol) : null),
       fillModel: 'last_trade_price_cost_model_not_executable_quote',
     };
     pos.exits[sec] = rec;
@@ -100,7 +107,7 @@ export class PaperEngine {
     }
     return { id: pos.id, key: pos.key, mint: pos.mint, pool: pos.pool,
       venue: pos.venue, sizeSol: pos.sizeSol, entryPriceSol: pos.entryPriceSol,
-      mcUsd: pos.mcUsd, ...rec };
+      mcUsd: pos.mcUsd, buyShare: pos.buyShare ?? null, ...rec };
   }
   _prune() {
     this.open = this.open.filter(p => {
@@ -117,10 +124,11 @@ export class PaperEngine {
     for (const pos of this.open) {
       if (pos.key !== trade.key || !(trade.priceSol > 0)) continue;
       pos.lastPriceSol = trade.priceSol;
+      if (trade.mcUsd != null) pos.lastMcUsd = trade.mcUsd;
       pos.lastTradeAt = now;
       for (const sec of this.cfg.exitsShadowSec) {
         if (!pos.exits[sec] && now - pos.openedAt >= sec * 1000)
-          closed.push(this._closeExit(pos, sec, trade.priceSol, now, now));
+          closed.push(this._closeExit(pos, sec, trade.priceSol, now, now, trade.mcUsd ?? null));
       }
     }
     this._prune();

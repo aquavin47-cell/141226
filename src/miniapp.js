@@ -23,9 +23,18 @@ body{font-family:system-ui,sans-serif;background:#0b0e13;color:#e6e9ee;margin:0;
 details{margin-top:16px;background:#10151e;border:1px solid #232b38;border-radius:10px;padding:10px 12px}
 summary{cursor:pointer;color:#8b95a5}
 h3{margin:18px 0 6px;font-size:15px}
+.nav{display:flex;gap:8px;margin:14px 0 4px;flex-wrap:wrap}
+.nav button{background:#141922;color:#8b95a5;border:1px solid #232b38;border-radius:999px;padding:7px 16px;font-size:14px;cursor:pointer}
+.nav button.on{background:#1f6feb;color:#fff;border-color:#1f6feb;font-weight:700}
+.order{background:#10151e;border:1px solid #232b38;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
+.order .sub{color:#8b95a5;font-size:12px;margin-top:3px;line-height:1.55}
+@media(min-width:900px){.nav{position:sticky;top:0;background:#0b0e13;padding:8px 0;z-index:2}}
 </style></head><body>
 <h2 style="margin:0">choomr shadow <span class="badge">PAPER — bukan uang sungguhan</span></h2>
 <div class="mono" id="feed">memuat…</div>
+<div class="mono" id="updated">update terakhir: –</div>
+<div class="nav"><button id="tabDash" class="on" onclick="showTab('dash')">Dashboard</button><button id="tabOrders" onclick="showTab('orders')">Orders</button></div>
+<div id="pageDash">
 <div class="cards">
 <div class="card"><div class="k">Saldo paper (SOL)</div><div class="v" id="bal">–</div></div>
 <div class="card"><div class="k">PnL hari ini (SOL)</div><div class="v" id="pnl">–</div></div>
@@ -35,8 +44,26 @@ h3{margin:18px 0 6px;font-size:15px}
 <h3>Posisi terbuka</h3><div id="openList"></div>
 <h3>Terakhir ditutup (exit 61dtk)</h3><div id="closedList"></div>
 <details><summary>Detail performa &amp; sinyal</summary><pre class="mono" id="detail" style="white-space:pre-wrap"></pre></details>
+</div>
+<div id="pageOrders" style="display:none">
+<h3>Order terbuka — detail</h3><div id="ordersOpen"></div>
+<h3>Order tertutup — detail (exit 61dtk)</h3><div id="ordersClosed"></div>
+<div class="mono">MC sekarang/exit dari trade terakhir; order lama sebelum pencatatan ini bisa tampil –. Hasil net sesudah biaya model 3%.</div>
+</div>
 <script>
 const fmt=(n,d=4)=>n==null?'–':Number(n).toFixed(d);
+const usd=n=>n==null?'–':'$'+Math.round(n).toLocaleString('en-US');
+function showTab(t){
+ document.getElementById('pageDash').style.display=t==='dash'?'':'none';
+ document.getElementById('pageOrders').style.display=t==='orders'?'':'none';
+ document.getElementById('tabDash').className=t==='dash'?'on':'';
+ document.getElementById('tabOrders').className=t==='orders'?'on':'';
+}
+const trig=t=>'burst '+fmt(t.trades60,0)+' trade · buyer unik '+fmt(t.uniqueBuyers,0)+
+ ' · buy share '+(t.buyShare==null?'–':fmt(t.buyShare*100,0)+'%')+
+ ' · net buy '+fmt(t.netBuySol,2)+' SOL · momentum '+fmt(t.momentumPct,1)+'%';
+const shadow=o=>Object.entries(o.shadowExits||{}).map(([sec,e])=>
+ 'exit '+sec+'dtk '+fmt(e.netPct,2)+'%'+(e.stale?' (stale)':'')).join(' · ');
 const cls=n=>n>0?'pos':n<0?'neg':'';
 async function load(){
  try{
@@ -54,12 +81,30 @@ async function load(){
   document.getElementById('closedList').innerHTML=s.closedTrades.map(p=>
    '<div class="row"><span>'+p.label+' <span class="mono">'+p.venue+'</span></span>'+
    '<span class="'+cls(p.netPct)+'">'+fmt(p.netPct,2)+'% · '+fmt(p.pnlSol)+' SOL'+(p.stale?' (stale)':'')+'</span></div>').join('')||'<div class="row">belum ada</div>';
+  const od=s.orders||{open:[],closed:[]};
+  document.getElementById('ordersOpen').innerHTML=od.open.map(p=>
+   '<div class="order"><b>'+p.label+'</b> <span class="mono">'+p.venue+'</span> · size '+p.sizeSol+' SOL · umur '+p.ageSec+'dtk'+
+   '<div class="sub">MC entry '+usd(p.mcEntryUsd)+' → sekarang '+usd(p.mcNowUsd)+'<br>'+trig(p.trigger)+
+   '<br>target exit '+p.exitTargetSec+'dtk</div></div>').join('')||'<div class="row">tidak ada</div>';
+  document.getElementById('ordersClosed').innerHTML=od.closed.map(p=>
+   '<div class="order"><b>'+p.label+'</b> <span class="mono">'+p.venue+'</span> · size '+p.sizeSol+' SOL · hold '+fmt(p.exit.holdSec,0)+'dtk'+
+   ' <span class="'+cls(p.exit.netPct)+'">'+fmt(p.exit.netPct,2)+'% · '+fmt(p.exit.pnlSol)+' SOL</span>'+(p.exit.stale?' (stale)':'')+
+   '<div class="sub">MC entry '+usd(p.mcEntryUsd)+' → exit '+usd(p.exit.mcExitUsd)+'<br>'+trig(p.trigger)+
+   (shadow(p)?'<br>pembanding: '+shadow(p):'')+'</div></div>').join('')||'<div class="row">belum ada</div>';
   document.getElementById('detail').textContent=JSON.stringify(
    {exit:s.paper.exits,detector:s.detector,rejectedRisk:s.paper.rejectedRisk,
     rejectedFresh:s.rejectedFresh,recentSignals:s.recentSignals},null,1);
- }catch(e){document.getElementById('feed').textContent='gagal memuat state: '+e.message;}
+  const now=new Date();
+  document.getElementById('updated').textContent='update terakhir: '+
+   now.toLocaleTimeString('id-ID',{hour12:false})+' WIB · refresh otomatis 3dtk';
+  document.getElementById('updated').className='mono pos';
+ }catch(e){
+  const u=document.getElementById('updated');
+  u.textContent='⚠ gagal refresh ('+e.message+') — data di atas bisa basi, mencoba lagi 3dtk…';
+  u.className='mono neg';
+ }
 }
-load();setInterval(load,5000);
+load();setInterval(load,3000);
 </script></body></html>`;
 }
 

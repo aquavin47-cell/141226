@@ -32,8 +32,11 @@ hold median 61 detik, entry MC median ±$12K. Itu hasil wallet dia,
   harian 0,2 SOL atau profit harian +1 SOL (hari WIB).
 - State persisten atomik di `data/state.json`, log `data/choomr.jsonl`,
   report berkala `data/choomr-report.jsonl`.
-- Mini App port **8790**: saldo paper, PnL hari ini, trade hari
-  ini, posisi open/close satu baris, detail dilipat, badge PAPER.
+- Mini App port **8790**: Dashboard sederhana (saldo paper, PnL
+  hari ini, trade hari ini, posisi open/close satu baris, detail
+  performa & sinyal dilipat) + sub menu **Orders** berisi detail
+  open/close: MC entry→sekarang/exit, size, umur/hold, trigger
+  burst, hasil net, stale, pembanding exit 30/90dtk. Badge PAPER.
 
 ## Jalan lokal
 
