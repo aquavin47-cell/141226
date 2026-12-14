@@ -7,7 +7,7 @@
 // +2,61%/trade — hasil wallet dia, BUKAN janji replikasi ini):
 // token lama MC $6K-$35K (p10-p90 entry choomr asli), ledakan aktivitas 60 detik (>=10 trade,
 // buyer unik >=4, buy share >=0,6, net buy >=1 SOL, momentum
-// <=+35%), konfirmasi 1 buy lanjutan <=3 detik, exit mekanis
+// <=+15%), konfirmasi 1 buy lanjutan <=3 detik, exit mekanis
 // 61 detik (30/90 pembanding shadow), biaya model 3%.
 // Sizing dua tingkat: 0,1 SOL, dobel 0,2 hanya MC <$15K +
 // momentum belum ekstrem (conviction terukur; inti seleksi per
@@ -146,6 +146,7 @@ function processTrade(trade, now = Date.now()) {
     if (ex.sec === cfg.exit_main_sec)
       console.log(`[choomr] exit ${ex.sec}s ${(ex.mint || ex.key).slice(0, 8)} net ${ex.netPct}% pnl ${ex.pnlSol} SOL${ex.stale ? ' (stale)' : ''}`);
   }
+  for (const ex of paper.drainShadowClosed()) append('choomr.jsonl', ex);
   if (isFresh(trade.key, now)) { stats.rejectedFresh++; return; }
   // Buang jauh di luar band sebelum detector (CPU), kecuali posisi
   // paper terbuka untuk key ini (sudah ditangani paper.onTrade).
@@ -154,7 +155,14 @@ function processTrade(trade, now = Date.now()) {
     stats.outOfBand++; return;
   }
   const sig = detector.add(trade, now);
+  for (const rej of detector.drainRejectedMomentum()) {
+    append('choomr.jsonl', { event: 'ditolak_momentum_cap', ...rej });
+    paper.recordShadow(rej, 'ditolak_momentum_cap', now);
+    console.log(`[choomr] ditolak momentum cap ${rej.venue} ${(rej.mint || rej.key).slice(0, 8)} MC $${Math.round(rej.mcUsd)} momentum ${rej.momentumPct}% > cap ${cfg.max_momentum_pct}% (shadow saja)`);
+    saveState();
+  }
   if (!sig) return;
+  paper.recordShadow(sig, 'lolos_momentum_cap', now);
   const rec = { event: 'signal', ...sig };
   append('choomr.jsonl', rec);
   recentSignals.unshift(rec); recentSignals.length = Math.min(recentSignals.length, 20);
@@ -181,6 +189,7 @@ function stateJson() {
     endpoint: stats.endpoint, notifications: stats.notifications,
     trades: stats.trades, solUsd, solUsdAt,
     rejectedFresh: stats.rejectedFresh, detector: detector.stats,
+    momentumCapPct: cfg.max_momentum_pct,
     paper: paper.stats(),
     openPositions: paper.open.filter(p => !p.exits[cfg.exit_main_sec]).map(p => ({
       label: trunc(p.mint || p.key), venue: p.venue, mcUsd: Math.round(p.mcUsd),
@@ -364,6 +373,7 @@ setInterval(pollSolPrice, cfg.sol_price_poll_sec * 1000);
 setInterval(() => { // sweep exit + cleanup + simpan state
   try {
     for (const ex of paper.sweep()) append('choomr.jsonl', { event: 'exit', ...ex });
+    for (const ex of paper.drainShadowClosed()) append('choomr.jsonl', ex);
     detector.cleanup();
     const now = Date.now();
     for (const [k, at] of freshSeen) if (now - at > FRESH_MS) freshSeen.delete(k);

@@ -5,7 +5,7 @@ export class BurstDetector {
   constructor(cfg = {}) {
     this.cfg = {
       windowSec: 60, minTrades: 10, minUniqueBuyers: 4, minBuyShare: 0.6,
-      minNetBuySol: 1, maxMomentumPct: 35, confirmationSec: 3,
+      minNetBuySol: 1, maxMomentumPct: 15, confirmationSec: 3,
       cooldownSec: 600, minMcUsd: 6000, maxMcUsd: 35000,
       maxTrackedKeys: 6000, idleSec: 180, ...cfg,
     };
@@ -13,6 +13,8 @@ export class BurstDetector {
     this.pending = new Map();     // key -> kandidat menunggu 1 buy konfirmasi
     this.lastSignal = new Map();  // key -> at (cooldown sinyal diterima)
     this.lastReject = new Map();  // key -> at (cooldown pendek gagal konfirmasi)
+    this.lastMomentumReject = new Map(); // key -> at (1 shadow tertolak cap / cooldown)
+    this.rejectedMomentumQueue = [];     // sinyal ditolak_momentum_cap utk shadow exit
     this.stats = { candidates: 0, accepted: 0, rejectedMomentum: 0,
       rejectedMc: 0, rejectedNoConfirmation: 0, pending: 0 };
   }
@@ -53,12 +55,38 @@ export class BurstDetector {
       if (now - at > this.cfg.cooldownSec * 1000) this.lastSignal.delete(key);
     for (const [key, at] of this.lastReject)
       if (now - at > 60000) this.lastReject.delete(key);
+    for (const [key, at] of this.lastMomentumReject)
+      if (now - at > this.cfg.cooldownSec * 1000) this.lastMomentumReject.delete(key);
     while (this.byKey.size > this.cfg.maxTrackedKeys) {
       const oldest = this.byKey.keys().next().value;
       if (this.pending.has(oldest)) break;
       this.byKey.delete(oldest); removed++;
     }
     return { removed, tracked: this.byKey.size };
+  }
+  // Sinyal yang lolos semua syarat burst + band MC tapi momentum
+  // di atas cap: tidak jadi entry, tapi dicatat shadow (exit 61dtk)
+  // supaya cap bisa dinilai dari data forward. Satu per token per
+  // cooldown, sama seperti sinyal diterima.
+  _queueMomentumReject(t, w, now, triggerAt) {
+    const last = this.lastMomentumReject.get(t.key);
+    if (last != null && now - last < this.cfg.cooldownSec * 1000) return;
+    this.lastMomentumReject.set(t.key, now);
+    this.rejectedMomentumQueue.push({
+      label: 'ditolak_momentum_cap',
+      key: t.key, mint: t.mint || null, pool: t.pool || null,
+      venue: t.venue, at: now, triggerAt,
+      entryPriceSol: t.priceSol, mcUsd: t.mcUsd, mcSol: t.mcSol ?? null,
+      momentumPct: +w.momentumPct.toFixed(3),
+      trades60: w.trades, uniqueBuyers: w.uniqueBuyers,
+      buyShare: +w.buyShare.toFixed(3), netBuySol: +w.netBuySol.toFixed(4),
+      confirmationDelayMs: triggerAt != null ? now - triggerAt : null,
+    });
+  }
+  drainRejectedMomentum() {
+    const out = this.rejectedMomentumQueue;
+    this.rejectedMomentumQueue = [];
+    return out;
   }
   // trade: {key, mint, pool, venue, owner, side, sol, tokens, priceSol, mcUsd}
   // Kembalikan sinyal bila burst terkonfirmasi 1 buy lanjutan <=3dtk.
@@ -82,7 +110,9 @@ export class BurstDetector {
         this.lastReject.set(t.key, now); this.stats.rejectedMc++; return null;
       }
       if (w.momentumPct == null || w.momentumPct > this.cfg.maxMomentumPct) {
-        this.lastReject.set(t.key, now); this.stats.rejectedMomentum++; return null;
+        this.lastReject.set(t.key, now); this.stats.rejectedMomentum++;
+        if (w.momentumPct != null) this._queueMomentumReject(t, w, now, cand.triggerAt);
+        return null;
       }
       this.lastSignal.set(t.key, now);
       this.stats.accepted++;
@@ -110,7 +140,9 @@ export class BurstDetector {
       this.stats.rejectedMc++; this.lastReject.set(t.key, now); return null;
     }
     if (w.momentumPct == null || w.momentumPct > this.cfg.maxMomentumPct) {
-      this.stats.rejectedMomentum++; this.lastReject.set(t.key, now); return null;
+      this.stats.rejectedMomentum++; this.lastReject.set(t.key, now);
+      if (w.momentumPct != null) this._queueMomentumReject(t, w, now, now);
+      return null;
     }
     this.pending.set(t.key, { triggerAt: now, mint: t.mint, pool: t.pool });
     this.stats.pending = this.pending.size;

@@ -26,14 +26,32 @@ export class PaperEngine {
     for (const sec of this.cfg.exitsShadowSec)
       this.agg[sec] ||= { n: 0, wins: 0, sumNet: 0, sumPnl: 0, stale: 0 };
     this.signals = saved?.signals ?? 0;
+    // Shadow momentum cap: exit 61dtk sinyal lolos cap vs tertolak
+    // cap (ditolak_momentum_cap), tanpa membuka posisi paper.
+    // Expectancy kedua grup dibandingkan di Mini App supaya cap
+    // +15% bisa dinilai dari data forward.
+    this.shadowOpen = saved?.shadowOpen ?? [];
+    this.shadowAgg = saved?.shadowAgg ?? {};
+    for (const g of ['lolos_momentum_cap', 'ditolak_momentum_cap'])
+      this.shadowAgg[g] ||= { signals: 0, n: 0, wins: 0, sumNet: 0, stale: 0 };
+    this._shadowClosedQueue = [];
     this.rejectedRisk = saved?.rejectedRisk ?? {};
     this._seq = saved?.seq ?? 0;
   }
   serialize() {
-    return { balanceSol: this.balanceSol, day: this.day,
+    const momentumCap = {};
+    for (const [g, a] of Object.entries(this.shadowAgg)) {
+      momentumCap[g] = { signals: a.signals, n: a.n,
+        pending: this.shadowOpen.filter(r => r.group === g).length,
+        wr: a.n ? +(a.wins / a.n).toFixed(3) : null,
+        expectancyNetPct: a.n ? +(a.sumNet / a.n).toFixed(3) : null,
+        stale: a.stale };
+    }
+    return { balanceSol: this.balanceSol, day: this.day, momentumCap,
       tradesToday: this.tradesToday, dailyPnlSol: this.dailyPnlSol,
       open: this.open, closed: this.closed.slice(-this.cfg.maxClosedKept),
       agg: this.agg, signals: this.signals, rejectedRisk: this.rejectedRisk,
+      shadowOpen: this.shadowOpen, shadowAgg: this.shadowAgg,
       seq: this._seq };
   }
   _rollDay(now) {
@@ -76,6 +94,47 @@ export class PaperEngine {
     this.open.push(pos);
     this.tradesToday++;
     return { opened: pos };
+  }
+  // Catat sinyal ke grup shadow momentum cap. Harga entry = harga
+  // trade sinyal/konfirmasi; exit dinilai 61dtk sesudahnya.
+  recordShadow(sig, group, now = Date.now()) {
+    if (!this.shadowAgg[group]) return null;
+    if (!(sig.entryPriceSol > 0)) return null;
+    const rec = { group, key: sig.key, mint: sig.mint || null,
+      pool: sig.pool || null, venue: sig.venue,
+      entryPriceSol: sig.entryPriceSol, mcUsd: sig.mcUsd ?? null,
+      momentumPct: sig.momentumPct, trades60: sig.trades60,
+      uniqueBuyers: sig.uniqueBuyers, buyShare: sig.buyShare ?? null,
+      netBuySol: sig.netBuySol, openedAt: now,
+      lastPriceSol: sig.entryPriceSol, lastTradeAt: now };
+    this.shadowOpen.push(rec);
+    this.shadowAgg[group].signals++;
+    return rec;
+  }
+  _closeShadow(rec, priceSol, priceAt, now) {
+    const sec = this.cfg.exitMainSec;
+    const grossPct = (priceSol / rec.entryPriceSol - 1) * 100;
+    const netPct = grossPct - this.cfg.roundTripCostPct;
+    const stale = (rec.openedAt + sec * 1000 - priceAt) / 1000 > this.cfg.stalePriceAgeSec;
+    const a = this.shadowAgg[rec.group];
+    a.n++; a.sumNet += netPct;
+    if (netPct > 0) a.wins++;
+    if (stale) a.stale++;
+    const out = { event: 'shadow_exit', label: rec.group, sec,
+      key: rec.key, mint: rec.mint, pool: rec.pool, venue: rec.venue,
+      mcUsd: rec.mcUsd, momentumPct: rec.momentumPct,
+      trades60: rec.trades60, uniqueBuyers: rec.uniqueBuyers,
+      buyShare: rec.buyShare, netBuySol: rec.netBuySol,
+      grossPct: +grossPct.toFixed(3), netPct: +netPct.toFixed(3),
+      holdSec: +((priceAt - rec.openedAt) / 1000).toFixed(1),
+      stale, at: now };
+    this._shadowClosedQueue.push(out);
+    return out;
+  }
+  drainShadowClosed() {
+    const out = this._shadowClosedQueue;
+    this._shadowClosedQueue = [];
+    return out;
   }
   _closeExit(pos, sec, priceSol, priceAt, now, mcUsd = null) {
     const grossPct = (priceSol / pos.entryPriceSol - 1) * 100;
@@ -131,6 +190,15 @@ export class PaperEngine {
           closed.push(this._closeExit(pos, sec, trade.priceSol, now, now, trade.mcUsd ?? null));
       }
     }
+    this.shadowOpen = this.shadowOpen.filter(rec => {
+      if (rec.key !== trade.key || !(trade.priceSol > 0)) return true;
+      rec.lastPriceSol = trade.priceSol; rec.lastTradeAt = now;
+      if (now - rec.openedAt >= this.cfg.exitMainSec * 1000) {
+        this._closeShadow(rec, trade.priceSol, now, now);
+        return false;
+      }
+      return true;
+    });
     this._prune();
     return closed;
   }
@@ -144,6 +212,13 @@ export class PaperEngine {
           closed.push(this._closeExit(pos, sec, pos.lastPriceSol, pos.lastTradeAt, now));
       }
     }
+    this.shadowOpen = this.shadowOpen.filter(rec => {
+      if (now - rec.openedAt >= (this.cfg.exitMainSec + this.cfg.exitGraceSec) * 1000) {
+        this._closeShadow(rec, rec.lastPriceSol, rec.lastTradeAt, now);
+        return false;
+      }
+      return true;
+    });
     this._prune();
     return closed;
   }
@@ -156,7 +231,15 @@ export class PaperEngine {
         expectancyNetPct: a.n ? +(a.sumNet / a.n).toFixed(3) : null,
         totalPnlSol: +a.sumPnl.toFixed(6), stale: a.stale };
     }
-    return { balanceSol: this.balanceSol, day: this.day,
+    const momentumCap = {};
+    for (const [g, a] of Object.entries(this.shadowAgg)) {
+      momentumCap[g] = { signals: a.signals, n: a.n,
+        pending: this.shadowOpen.filter(r => r.group === g).length,
+        wr: a.n ? +(a.wins / a.n).toFixed(3) : null,
+        expectancyNetPct: a.n ? +(a.sumNet / a.n).toFixed(3) : null,
+        stale: a.stale };
+    }
+    return { balanceSol: this.balanceSol, day: this.day, momentumCap,
       tradesToday: this.tradesToday, dailyPnlSol: this.dailyPnlSol,
       signals: this.signals, rejectedRisk: this.rejectedRisk, exits };
   }

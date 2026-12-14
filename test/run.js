@@ -31,8 +31,48 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
   const t0 = 2_000_000;
   for (let i = 0; i < 12; i++)
     d.add(trade({ owner: `b${i}`, priceSol: 1e-7 * (1 + i * 0.05) }), t0 + i * 100);
-  ok(d.stats.rejectedMomentum >= 1, 'momentum >35% ditolak');
+  ok(d.stats.rejectedMomentum >= 1, 'momentum >15% ditolak');
   ok(d.add(trade({ owner: 'bz', priceSol: 1.6e-7 }), t0 + 2000) === null, 'spike tidak jadi sinyal');
+}
+// --- Detector: cap +15% gate utama + shadow tertolak tercatat ---
+{
+  const d = new BurstDetector();
+  const t0 = 2_500_000;
+  // Momentum naik ke +20% dalam burst: di atas cap 15, di bawah cap lama 35.
+  for (let i = 0; i < 12; i++)
+    d.add(trade({ owner: `b${i}`, priceSol: 1e-7 * (1 + i * 0.2 / 11) }), t0 + i * 100);
+  ok(d.stats.accepted === 0, 'momentum +20% tidak jadi entry (cap +15%)');
+  const rej = d.drainRejectedMomentum();
+  ok(rej.length === 1 && rej[0].label === 'ditolak_momentum_cap'
+    && rej[0].momentumPct > 15 && rej[0].trades60 >= 10
+    && rej[0].uniqueBuyers >= 4 && rej[0].buyShare >= 0.6,
+    'sinyal tertolak cap tercatat dgn fitur burst');
+  ok(d.drainRejectedMomentum().length === 0, 'antrean shadow tertolak terkuras');
+}
+// --- Paper: shadow grup lolos vs ditolak cap ---
+{
+  const p = new PaperEngine();
+  const t0 = Date.now();
+  const base = { key: 'KS', mint: 'KS', venue: 'pumpswap', entryPriceSol: 1e-7,
+    mcUsd: 10000, trades60: 12, uniqueBuyers: 6, buyShare: 0.75, netBuySol: 3 };
+  p.recordShadow({ ...base, momentumPct: 5 }, 'lolos_momentum_cap', t0);
+  p.recordShadow({ ...base, key: 'KT', mint: 'KT', momentumPct: 25 },
+    'ditolak_momentum_cap', t0);
+  p.onTrade(trade({ key: 'KS', mint: 'KS', priceSol: 1.1e-7 }), t0 + 62000);
+  p.onTrade(trade({ key: 'KT', mint: 'KT', priceSol: 0.9e-7 }), t0 + 62000);
+  const mc = p.stats().momentumCap;
+  ok(mc.lolos_momentum_cap.n === 1
+    && Math.abs(mc.lolos_momentum_cap.expectancyNetPct - 7) < 0.01,
+    'shadow lolos cap exit61 net +7%');
+  ok(mc.ditolak_momentum_cap.n === 1
+    && Math.abs(mc.ditolak_momentum_cap.expectancyNetPct + 13) < 0.01,
+    'shadow ditolak cap exit61 net -13%');
+  const closed = p.drainShadowClosed();
+  ok(closed.length === 2 && closed.every(e => e.event === 'shadow_exit'),
+    'shadow exit terlog dua grup');
+  const p2 = new PaperEngine({}, p.serialize());
+  ok(p2.stats().momentumCap.ditolak_momentum_cap.signals === 1,
+    'agregat shadow cap restore dari state');
 }
 // --- Detector: MC di luar band + buyer unik kurang ---
 {

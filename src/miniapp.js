@@ -43,7 +43,7 @@ h3{margin:18px 0 6px;font-size:15px}
 </div>
 <h3>Posisi terbuka</h3><div id="openList"></div>
 <h3>Terakhir ditutup (exit 61dtk)</h3><div id="closedList"></div>
-<details><summary>Detail performa &amp; sinyal</summary><pre class="mono" id="detail" style="white-space:pre-wrap"></pre></details>
+<details><summary>Detail performa &amp; sinyal</summary><div id="capSummary" style="font-size:14px;margin:8px 0"></div><pre class="mono" id="detail" style="white-space:pre-wrap"></pre></details>
 </div>
 <div id="pageOrders" style="display:none">
 <h3>Order terbuka — detail</h3><div id="ordersOpen"></div>
@@ -91,8 +91,16 @@ async function load(){
    ' <span class="'+cls(p.exit.netPct)+'">'+fmt(p.exit.netPct,2)+'% · '+fmt(p.exit.pnlSol)+' SOL</span>'+(p.exit.stale?' (stale)':'')+
    '<div class="sub">MC entry '+usd(p.mcEntryUsd)+' → exit '+usd(p.exit.mcExitUsd)+'<br>'+trig(p.trigger)+
    (shadow(p)?'<br>pembanding: '+shadow(p):'')+'</div></div>').join('')||'<div class="row">belum ada</div>';
+  const mc=s.paper.momentumCap||{};
+  const grp=(label,g)=>label+': '+(g?g.signals:0)+' sinyal, '+(g?g.n:0)+' exit61'+
+   (g&&g.expectancyNetPct!=null?', expectancy '+fmt(g.expectancyNetPct,2)+'%':'')+
+   (g&&g.pending?', '+g.pending+' menunggu':'');
+  document.getElementById('capSummary').innerHTML=
+   '<b>Momentum cap +'+fmt(s.momentumCapPct,0)+'%</b> (shadow exit 61dtk, net sesudah biaya 3%)<br>'+
+   grp('Lolos cap',mc.lolos_momentum_cap)+'<br>'+
+   grp('Ditolak cap',mc.ditolak_momentum_cap);
   document.getElementById('detail').textContent=JSON.stringify(
-   {exit:s.paper.exits,detector:s.detector,rejectedRisk:s.paper.rejectedRisk,
+   {exit:s.paper.exits,momentumCap:mc,detector:s.detector,rejectedRisk:s.paper.rejectedRisk,
     rejectedFresh:s.rejectedFresh,recentSignals:s.recentSignals},null,1);
   const now=new Date();
   document.getElementById('updated').textContent='update terakhir: '+

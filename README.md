@@ -21,9 +21,17 @@ hold median 61 detik, entry MC median ±$12K. Itu hasil wallet dia,
   `logsSubscribe` commitment `confirmed`, decode event dari log
   tanpa `getTransaction` per trade.
 - Trigger burst 60 detik: **≥10 trade, buyer unik ≥4, buy share
-  ≥0,6, net buy ≥1 SOL, momentum 60 detik ≤+35%** (jangan kejar
-  spike), lalu **konfirmasi 1 buy lanjutan dalam 3 detik** —
-  entry di harga trade konfirmasi. Cooldown 600 detik/token.
+  ≥0,6, net buy ≥1 SOL, momentum 60 detik ≤+15%** (cap diganti
+  dari +35% pada 14 Des 2026: sinyal MC kecil bermomentum tinggi
+  expectancy-nya sangat negatif di analisis burst, varian cap
+  +15% satu-satunya yang positif di kedua split), lalu
+  **konfirmasi 1 buy lanjutan dalam 3 detik** — entry di harga
+  trade konfirmasi. Cooldown 600 detik/token.
+- Sinyal yang lolos semua syarat tapi momentum di atas cap tidak
+  jadi entry; dicatat label `ditolak_momentum_cap` beserta fitur
+  burst-nya dan dinilai shadow exit 61 detik, dibandingkan grup
+  lolos cap di detail performa Mini App. Sampel sebelum perubahan
+  cap ini populasinya beda, jangan dicampur saat menilai.
 - Exit mekanis **61 detik** (order paper), pembanding shadow
   30/90 detik dari sinyal yang sama. Biaya model **3%** pulang-pergi.
 - Sizing dua tingkat meniru conviction terukur: **0,1 SOL**, dobel
