@@ -86,7 +86,7 @@ const paper = new PaperEngine({
   sizeDoubleSol: cfg.size_double_sol, sizeDoubleMaxMcUsd: cfg.size_double_max_mc_usd,
   sizeDoubleMaxMomentumPct: cfg.size_double_max_momentum_pct,
   startBalanceSol: cfg.paper_start_balance_sol,
-  maxOpenPositions: cfg.max_open_positions, maxTradesPerDay: cfg.max_trades_per_day,
+  maxOpenPositions: cfg.max_open_positions,
   dailyLossLimitSol: cfg.daily_loss_limit_sol,
   dailyProfitTargetSol: cfg.daily_profit_target_sol,
 }, saved?.paper ?? null);
@@ -137,9 +137,16 @@ function isDuplicate(trade) {
   return false;
 }
 
+// Harga SOL basi tidak boleh menggerakkan band MC diam-diam:
+// polling 5 menit, jadi umur >15 menit = gagal 3x berturut-turut,
+// MC dianggap tidak diketahui dan sinyal ditahan detector.
+const SOL_PRICE_MAX_AGE_MS = 15 * 60 * 1000;
+const solPriceFresh = (now = Date.now()) =>
+  solUsd != null && solUsdAt != null && now - solUsdAt <= SOL_PRICE_MAX_AGE_MS;
+
 function processTrade(trade, now = Date.now()) {
   if (isDuplicate(trade)) { stats.duplicates++; return; }
-  trade.mcUsd = (trade.mcSol != null && solUsd) ? trade.mcSol * solUsd : null;
+  trade.mcUsd = (trade.mcSol != null && solPriceFresh(now)) ? trade.mcSol * solUsd : null;
   stats.trades++; stats.lastTradeAt = now;
   for (const ex of paper.onTrade(trade, now)) {
     append('choomr.jsonl', { event: 'exit', ...ex });
@@ -148,12 +155,13 @@ function processTrade(trade, now = Date.now()) {
   }
   for (const ex of paper.drainShadowClosed()) append('choomr.jsonl', ex);
   if (isFresh(trade.key, now)) { stats.rejectedFresh++; return; }
-  // Buang jauh di luar band sebelum detector (CPU), kecuali posisi
-  // paper terbuka untuk key ini (sudah ditangani paper.onTrade).
-  const hasOpen = paper.open.some(p => p.key === trade.key);
-  if (!hasOpen && (trade.mcUsd == null || trade.mcUsd < cfg.min_mc_usd * 0.5 || trade.mcUsd > cfg.max_mc_usd * 1.5)) {
-    stats.outOfBand++; return;
-  }
+  // Semua trade masuk detector. Prefilter lama membuang trade jauh
+  // di luar band sebelum detector, jadi jendela 60dtk tidak lengkap:
+  // burst yang naik dari MC $2,9K ke $10K trade awalnya hilang,
+  // trades60/buyer unik/net buy/momentum terhitung kurang dari
+  // isi sebenarnya. Band tetap dicek detector di trigger+konfirmasi.
+  if (trade.mcUsd == null || trade.mcUsd < cfg.min_mc_usd || trade.mcUsd > cfg.max_mc_usd)
+    stats.outOfBand++;
   const sig = detector.add(trade, now);
   for (const rej of detector.drainRejectedMomentum()) {
     append('choomr.jsonl', { event: 'ditolak_momentum_cap', ...rej });
@@ -207,15 +215,28 @@ function stateJson() {
     startedAt: stats.startedAt, updatedAt: now,
     endpoint: stats.endpoint, notifications: stats.notifications,
     trades: stats.trades, solUsd, solUsdAt,
+    solUsdAgeSec: solUsdAt ? Math.round((now - solUsdAt) / 1000) : null,
+    solPriceStale: !solPriceFresh(now),
     rejectedFresh: stats.rejectedFresh, detector: detector.stats,
     momentumCapPct: cfg.max_momentum_pct,
     paper: paper.stats(),
+    // mcUsd di sini MC SEKARANG (trade terakhir), bukan MC entry.
+    // Versi lama menampilkan MC entry berlabel MC polos di dashboard.
     openPositions: paper.open.filter(p => !p.exits[cfg.exit_main_sec]).map(p => ({
-      label: trunc(p.mint || p.key), venue: p.venue, mcUsd: Math.round(p.mcUsd),
+      label: trunc(p.mint || p.key), venue: p.venue,
+      mcUsd: p.lastMcUsd != null ? Math.round(p.lastMcUsd)
+        : (p.mcUsd && p.entryPriceSol && p.lastPriceSol
+          ? Math.round(p.mcUsd * p.lastPriceSol / p.entryPriceSol) : null),
+      mcEntryUsd: p.mcUsd != null ? Math.round(p.mcUsd) : null,
       sizeSol: p.sizeSol, ageSec: Math.round((now - p.openedAt) / 1000),
     })),
-    closedTrades: paper.closed.slice(-10).reverse()
+    // Termasuk posisi yang exit61-nya sudah tutup tapi masih
+    // menunggu shadow 90dtk di array open — versi lama hanya
+    // membaca closed, jadi daftar tertutup telat/hilang.
+    closedTrades: [...paper.closed, ...paper.open]
       .filter(p => p.exits[cfg.exit_main_sec])
+      .sort((a, b) => b.exits[cfg.exit_main_sec].at - a.exits[cfg.exit_main_sec].at)
+      .slice(0, 10)
       .map(p => ({ label: trunc(p.mint || p.key), venue: p.venue,
         netPct: p.exits[cfg.exit_main_sec].netPct,
         pnlSol: p.exits[cfg.exit_main_sec].pnlSol,
@@ -245,7 +266,8 @@ function stateJson() {
             uniqueBuyers: p.uniqueBuyers ?? null,
             buyShare: p.buyShare ?? null,
             netBuySol: p.netBuySol ?? null,
-            momentumPct: p.momentumPct ?? null },
+            momentumPct: p.momentumPct ?? null,
+            momentumSpanSec: p.momentumSpanSec ?? null },
           exitTargetSec: main,
           exit: ex ? { netPct: ex.netPct, grossPct: ex.grossPct,
             pnlSol: ex.pnlSol, holdSec: ex.holdSec, stale: ex.stale,
@@ -357,7 +379,7 @@ function connect() {
 }
 
 if (DEMO) {
-  solUsd = 100; // MC 100 SOL = $10K, di dalam band
+  solUsd = 100; solUsdAt = Date.now(); // MC 100 SOL = $10K, di dalam band
   const key = 'DemoMint1111111111111111111111111111111111';
   const t0 = Date.now();
   // Burst: 12 buy unik/60dtk net 6 SOL momentum 0%, lalu 1 buy konfirmasi.
@@ -377,7 +399,7 @@ if (DEMO) {
   // Exit 61dtk harga +10% -> net +7% sesudah biaya 3%.
   processTrade({ key, mint: key, venue: 'pumpswap', owner: 'buyerY',
     side: 'buy', sol: 0.55, tokens: 5e6, priceSol: 1.1e-7, mcSol: 110,
-    signature: 'demoY' }, t0 + 2000 + 62000);
+    signature: 'demoY' }, t0 + 1000 + 61000);
   const ex = paper.open[0]?.exits[61] || paper.closed[0]?.exits[61];
   if (!ex || Math.abs(ex.netPct - 7) > 0.01) {
     console.error('DEMO FAIL exit61', ex); process.exit(1);
@@ -386,7 +408,7 @@ if (DEMO) {
   process.exit(0);
 }
 
-console.log(`[choomr] mulai: PAPER dipaksa (tanpa jalur live), token lama MC $${cfg.min_mc_usd}-$${cfg.max_mc_usd}, burst ${cfg.window_sec}dtk >=${cfg.min_trades} trade/buyer unik >=${cfg.min_unique_buyers}/buy share >=${cfg.min_buy_share}/net buy >=${cfg.min_net_buy_sol} SOL/momentum <=${cfg.max_momentum_pct}%, konfirmasi 1 buy <=${cfg.confirmation_sec}dtk, fresh/migrasi sesi ini dikecualikan ${cfg.fresh_exclude_sec / 3600} jam, exit ${cfg.exit_main_sec}dtk utama (${cfg.exits_shadow_sec.join('/')} shadow), biaya ${cfg.round_trip_cost_pct}%, size ${cfg.size_base_sol}/${cfg.size_double_sol} SOL, maks ${cfg.max_open_positions} posisi/${cfg.max_trades_per_day} trade hari/rugi ${cfg.daily_loss_limit_sol} SOL/target +${cfg.daily_profit_target_sol} SOL, endpoint ${endpoints[0].label}`);
+console.log(`[choomr] mulai: PAPER dipaksa (tanpa jalur live), token lama MC $${cfg.min_mc_usd}-$${cfg.max_mc_usd}, burst ${cfg.window_sec}dtk >=${cfg.min_trades} trade/buyer unik >=${cfg.min_unique_buyers}/buy share >=${cfg.min_buy_share}/net buy >=${cfg.min_net_buy_sol} SOL/momentum <=${cfg.max_momentum_pct}%, konfirmasi 1 buy <=${cfg.confirmation_sec}dtk, fresh/migrasi sesi ini dikecualikan ${cfg.fresh_exclude_sec / 3600} jam, exit ${cfg.exit_main_sec}dtk utama (${cfg.exits_shadow_sec.join('/')} shadow), biaya ${cfg.round_trip_cost_pct}%, size ${cfg.size_base_sol}/${cfg.size_double_sol} SOL, maks ${cfg.max_open_positions} posisi/tanpa batas trade harian/rugi ${cfg.daily_loss_limit_sol} SOL/target +${cfg.daily_profit_target_sol} SOL, endpoint ${endpoints[0].label}`);
 pollSolPrice();
 setInterval(pollSolPrice, cfg.sol_price_poll_sec * 1000);
 setInterval(() => { // sweep exit + cleanup + simpan state

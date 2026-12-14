@@ -16,7 +16,7 @@ export class BurstDetector {
     this.lastMomentumReject = new Map(); // key -> at (1 shadow tertolak cap / cooldown)
     this.rejectedMomentumQueue = [];     // sinyal ditolak_momentum_cap utk shadow exit
     this.stats = { candidates: 0, accepted: 0, rejectedMomentum: 0,
-      rejectedMc: 0, rejectedNoConfirmation: 0, pending: 0 };
+      rejectedMc: 0, rejectedNoConfirmation: 0, rejectedConfirmationBurst: 0, pending: 0 };
   }
   _window(key, now) {
     const arr = (this.byKey.get(key) || []).filter(t => now - t.at <= this.cfg.windowSec * 1000);
@@ -30,6 +30,11 @@ export class BurstDetector {
         - arr.filter(t => t.side === 'sell').reduce((a, t) => a + (t.sol || 0), 0),
       momentumPct: priced.length >= 2
         ? (priced[priced.length - 1].priceSol / priced[0].priceSol - 1) * 100 : null,
+      // Rentang nyata harga pertama->terakhir di jendela 60dtk.
+      // Burst yang meledak dalam 2 detik momentumnya terukur 2 detik,
+      // bukan 60; span dicatat supaya labelnya jujur.
+      momentumSpanSec: priced.length >= 2
+        ? +((priced[priced.length - 1].at - priced[0].at) / 1000).toFixed(1) : null,
     };
   }
   _expire(now) {
@@ -77,7 +82,7 @@ export class BurstDetector {
       key: t.key, mint: t.mint || null, pool: t.pool || null,
       venue: t.venue, at: now, triggerAt,
       entryPriceSol: t.priceSol, mcUsd: t.mcUsd, mcSol: t.mcSol ?? null,
-      momentumPct: +w.momentumPct.toFixed(3),
+      momentumPct: +w.momentumPct.toFixed(3), momentumSpanSec: w.momentumSpanSec,
       trades60: w.trades, uniqueBuyers: w.uniqueBuyers,
       buyShare: +w.buyShare.toFixed(3), netBuySol: +w.netBuySol.toFixed(4),
       confirmationDelayMs: triggerAt != null ? now - triggerAt : null,
@@ -102,10 +107,24 @@ export class BurstDetector {
     const cand = this.pending.get(t.key);
     if (cand) {
       if (now <= cand.triggerAt || t.side !== 'buy') return null;
-      // Konfirmasi diterima: cek ulang band MC + momentum s.d. harga entry.
+      // Konfirmasi diterima: cek ulang SEMUA syarat burst + band MC
+      // + momentum s.d. harga entry. Tanpa ini sinyal bisa lolos
+      // walau trade burst-nya sudah kedaluwarsa dari jendela 60dtk
+      // (trades60/buyer/net buy di label tidak lagi memenuhi ambang).
+      // Grup lolos vs ditolak cap juga diputuskan di titik entry
+      // yang sama, supaya perbandingan shadow-nya apel-ke-apel:
+      // keduanya wajib buy konfirmasi <=3dtk, entry di harga itu.
       const w = this._window(t.key, now);
       this.pending.delete(t.key);
       this.stats.pending = this.pending.size;
+      const burstOk = w.trades >= this.cfg.minTrades
+        && w.uniqueBuyers >= this.cfg.minUniqueBuyers
+        && w.buyShare >= this.cfg.minBuyShare
+        && w.netBuySol >= this.cfg.minNetBuySol;
+      if (!burstOk) {
+        this.lastReject.set(t.key, now); this.stats.rejectedConfirmationBurst++;
+        return null;
+      }
       if (t.mcUsd == null || t.mcUsd < this.cfg.minMcUsd || t.mcUsd > this.cfg.maxMcUsd) {
         this.lastReject.set(t.key, now); this.stats.rejectedMc++; return null;
       }
@@ -120,7 +139,7 @@ export class BurstDetector {
         key: t.key, mint: t.mint || cand.mint, pool: t.pool || cand.pool,
         venue: t.venue, at: now, triggerAt: cand.triggerAt,
         entryPriceSol: t.priceSol, mcUsd: t.mcUsd, mcSol: t.mcSol ?? null,
-        momentumPct: +w.momentumPct.toFixed(3),
+        momentumPct: +w.momentumPct.toFixed(3), momentumSpanSec: w.momentumSpanSec,
         trades60: w.trades, uniqueBuyers: w.uniqueBuyers,
         buyShare: +w.buyShare.toFixed(3), netBuySol: +w.netBuySol.toFixed(4),
         confirmationDelayMs: now - cand.triggerAt,
@@ -139,11 +158,11 @@ export class BurstDetector {
     if (t.mcUsd == null || t.mcUsd < this.cfg.minMcUsd || t.mcUsd > this.cfg.maxMcUsd) {
       this.stats.rejectedMc++; this.lastReject.set(t.key, now); return null;
     }
-    if (w.momentumPct == null || w.momentumPct > this.cfg.maxMomentumPct) {
-      this.stats.rejectedMomentum++; this.lastReject.set(t.key, now);
-      if (w.momentumPct != null) this._queueMomentumReject(t, w, now, now);
-      return null;
-    }
+    // Momentum di atas cap di titik trigger TIDAK langsung dicatat
+    // shadow: kandidat tetap menunggu buy konfirmasi yang sama
+    // seperti sinyal lolos, grup diputuskan di harga entry.
+    // Tanpa ini grup ditolak berisi sinyal yang tidak pernah
+    // terkonfirmasi dengan entry lebih awal — perbandingan miring.
     this.pending.set(t.key, { triggerAt: now, mint: t.mint, pool: t.pool });
     this.stats.pending = this.pending.size;
     return null;

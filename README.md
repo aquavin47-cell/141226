@@ -30,14 +30,19 @@ hold median 61 detik, entry MC median ±$12K. Itu hasil wallet dia,
 - Sinyal yang lolos semua syarat tapi momentum di atas cap tidak
   jadi entry; dicatat label `ditolak_momentum_cap` beserta fitur
   burst-nya dan dinilai shadow exit 61 detik, dibandingkan grup
-  lolos cap di detail performa Mini App. Sampel sebelum perubahan
+  lolos cap di detail performa Mini App. Kedua grup wajib buy
+  konfirmasi yang sama dan grup diputuskan di harga entry,
+  supaya perbandingannya apel-ke-apel. Sampel sebelum perubahan
   cap ini populasinya beda, jangan dicampur saat menilai.
 - Exit mekanis **61 detik** (order paper), pembanding shadow
   30/90 detik dari sinyal yang sama. Biaya model **3%** pulang-pergi.
 - Sizing dua tingkat meniru conviction terukur: **0,1 SOL**, dobel
   **0,2 SOL** hanya bila MC <$15K dan momentum ≤+15%.
-- Risk: maks 3 posisi, 50 trade/hari, berhenti entry bila rugi
-  harian 0,2 SOL atau profit harian +1 SOL (hari WIB).
+- Risk: maks 3 posisi, **tanpa batas jumlah trade per hari**
+  (batas 50/hari dihapus 15 Des 2026 atas perintah user),
+  berhenti entry bila rugi harian 0,2 SOL atau profit harian
+  +1 SOL (hari WIB). Posisi hanya dibuka bila saldo tersedia
+  (saldo terealisasi dikurangi eksposur terbuka) mencukupi size.
 - State persisten atomik di `data/state.json`, log `data/choomr.jsonl`,
   report berkala `data/choomr-report.jsonl`.
 - Mini App port **8790**: Dashboard sederhana (saldo paper, PnL
@@ -97,10 +102,20 @@ jangan jadikan Helius endpoint utama.
 - **RPC publik bisa putus/throttle.** Notifikasi hilang = burst
   tidak terlihat = sinyal hilang. Angka paper dari feed yang
   bolong tidak sama dengan hasil wallet choomr.
-- **Expectancy belum terbukti.** Fill paper = harga trade terakhir
-  dikurangi biaya model 3%, bukan quote eksekusi nyata; slippage
-  MC $6–35K bisa lebih buruk. Validasi butuh ratusan sinyal
-  lintas jam, expectancy exit61 positif konsisten, stale rendah.
+- **Expectancy belum terbukti.** Fill paper = harga spot reserves
+  terakhir pada/sebelum deadline exit dikurangi biaya model 3%,
+  bukan quote eksekusi nyata; slippage MC $6–35K bisa lebih
+  buruk. Validasi butuh ratusan sinyal lintas jam, expectancy
+  exit61 positif konsisten, stale rendah.
+- **Definisi data (audit 15 Des 2026).** Harga/MC/momentum memakai
+  harga spot reserves sesudah trade (bonding: virtual reserves;
+  PumpSwap: effective quote reserves / base reserves), bukan
+  harga eksekusi user yang termasuk fee (buy terinflasi, sell
+  terdeflasi). Momentum diukur harga pertama→terakhir dalam
+  jendela 60 detik dan rentang nyatanya dicatat sebagai
+  `momentumSpanSec`. Semua trade masuk detector (tidak ada
+  prefilter band yang memotong jendela). Harga SOL lebih tua dari
+  15 menit dianggap basi: MC tidak diketahui, sinyal ditahan.
 - Umur token tidak diketahui persis: pengecualian fresh hanya
   untuk Create yang teramati sesi ini. Token lama yang pool-nya
   belum ter-resolve mint-nya tampil sebagai alamat pool di Mini App.

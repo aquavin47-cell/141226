@@ -63,11 +63,25 @@ export function parsePumpEvents(logs = [], signature = null) {
     const sol = Number(b.readBigUInt64LE(40)) / 1e9;
     const tokens = Number(b.readBigUInt64LE(48)) / 1e6;
     if (!sol || !tokens) continue;
+    // Harga spot sesudah trade dari virtual reserves
+    // (timestamp@89, virtualSolReserves@97, virtualTokenReserves@105).
+    // sol/tokens adalah harga eksekusi user termasuk fee: buy
+    // terinflasi, sell terdeflasi, jadi momentum/MC/exit yang
+    // memakai harga itu bias menurut sisi trade. Spot reserves
+    // bebas fee; biaya tetap dimodelkan 3% di paper.
+    let spotPriceSol = null;
+    if (b.length >= 113) {
+      const vSol = Number(b.readBigUInt64LE(97)) / 1e9;
+      const vTok = Number(b.readBigUInt64LE(105)) / 1e6;
+      if (vSol > 0 && vTok > 0) spotPriceSol = vSol / vTok;
+    }
     out.push({
       mint: base58(b.subarray(8, 40)),
       owner: base58(b.subarray(57, 89)),
       side: b[56] ? 'buy' : 'sell',
-      sol, tokens, priceSol: sol / tokens,
+      sol, tokens, tradePriceSol: sol / tokens,
+      priceSol: spotPriceSol ?? (sol / tokens),
+      priceSource: spotPriceSol != null ? 'virtual_reserves_spot' : 'trade_amount_fallback',
       slot: null, blockTime: null, signature, eventIndex: out.length,
       source: 'pump-event',
     });

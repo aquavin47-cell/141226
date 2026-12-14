@@ -77,7 +77,7 @@ function showTab(t){
 }
 const trig=t=>'burst '+fmt(t.trades60,0)+' trade · buyer unik '+fmt(t.uniqueBuyers,0)+
  ' · buy share '+(t.buyShare==null?'–':fmt(t.buyShare*100,0)+'%')+
- ' · net buy '+fmt(t.netBuySol,2)+' SOL · momentum '+fmt(t.momentumPct,1)+'%';
+ ' · net buy '+fmt(t.netBuySol,2)+' SOL · momentum '+fmt(t.momentumPct,1)+'%'+(t.momentumSpanSec!=null?' ('+fmt(t.momentumSpanSec,0)+'dtk)':'');
 const shadow=o=>Object.entries(o.shadowExits||{}).map(([sec,e])=>
  'exit '+sec+'dtk '+fmt(e.netPct,2)+'%'+(e.stale?' (stale)':'')).join(' · ');
 const cls=n=>n>0?'pos':n<0?'neg':'';
@@ -98,15 +98,15 @@ async function load(){
   const s=await (await fetch('/api/state',{cache:'no-store'})).json();
   document.getElementById('feed').textContent=
    'feed '+s.endpoint+' · notifikasi '+s.notifications+' · trade terdecode '+s.trades+
-   ' · SOL $'+fmt(s.solUsd,2)+' · sinyal '+s.paper.signals;
+   ' · SOL $'+fmt(s.solUsd,2)+(s.solPriceStale?' (BASI '+fmt(s.solUsdAgeSec,0)+'dtk, sinyal ditahan)':'')+' · sinyal '+s.paper.signals;
   document.getElementById('bal').textContent=fmt(s.paper.balanceSol);
   const pnl=document.getElementById('pnl');pnl.textContent=fmt(s.paper.dailyPnlSol);pnl.className='v '+cls(s.paper.dailyPnlSol);
   document.getElementById('trades').textContent=s.paper.tradesToday;
   document.getElementById('lastReset').textContent='reset terakhir: '+
-   (s.paper.lastResetAt?new Date(s.paper.lastResetAt).toLocaleString('id-ID',{hour12:false})+' WIB':'belum pernah');
+   (s.paper.lastResetAt?new Date(s.paper.lastResetAt).toLocaleString('id-ID',{hour12:false,timeZone:'Asia/Jakarta'})+' WIB':'belum pernah');
   document.getElementById('open').textContent=s.openPositions.length;
   document.getElementById('openList').innerHTML=s.openPositions.map(p=>
-   '<div class="row"><span>'+p.label+' <span class="mono">'+p.venue+' MC $'+Math.round(p.mcUsd)+'</span></span>'+
+   '<div class="row"><span>'+p.label+' <span class="mono">'+p.venue+' MC sekarang '+usd(p.mcUsd)+' (entry '+usd(p.mcEntryUsd)+')</span></span>'+
    '<span>size '+p.sizeSol+' SOL · umur '+p.ageSec+'dtk</span></div>').join('')||'<div class="row">tidak ada</div>';
   document.getElementById('closedList').innerHTML=s.closedTrades.map(p=>
    '<div class="row"><span>'+p.label+' <span class="mono">'+p.venue+'</span></span>'+
@@ -134,7 +134,7 @@ async function load(){
     rejectedFresh:s.rejectedFresh,recentSignals:s.recentSignals},null,1);
   const now=new Date();
   document.getElementById('updated').textContent='update terakhir: '+
-   now.toLocaleTimeString('id-ID',{hour12:false})+' WIB · refresh otomatis 3dtk';
+   now.toLocaleTimeString('id-ID',{hour12:false,timeZone:'Asia/Jakarta'})+' WIB · refresh otomatis 3dtk';
   document.getElementById('updated').className='mono pos';
  }catch(e){
   const u=document.getElementById('updated');

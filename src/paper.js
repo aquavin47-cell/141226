@@ -11,7 +11,7 @@ export class PaperEngine {
       exitMainSec: 61, exitsShadowSec: [30, 61, 90], roundTripCostPct: 3,
       sizeBaseSol: 0.1, sizeDoubleSol: 0.2, sizeDoubleMaxMcUsd: 15000,
       sizeDoubleMaxMomentumPct: 15, startBalanceSol: 0.5,
-      maxOpenPositions: 3, maxTradesPerDay: 50,
+      maxOpenPositions: 3,
       dailyLossLimitSol: 0.2, dailyProfitTargetSol: 1,
       exitGraceSec: 10, stalePriceAgeSec: 10, maxClosedKept: 500, ...cfg,
     };
@@ -39,7 +39,8 @@ export class PaperEngine {
     this._seq = saved?.seq ?? 0;
     this.lastResetAt = saved?.lastResetAt ?? null;
   }
-  serialize() {
+  serialize(now = Date.now()) {
+    this._rollDay(now);
     const momentumCap = {};
     for (const [g, a] of Object.entries(this.shadowAgg)) {
       momentumCap[g] = { signals: a.signals, n: a.n,
@@ -103,16 +104,25 @@ export class PaperEngine {
       return reject('posisi_sama_terbuka');
     if (this.open.filter(p => !p.exits[this.cfg.exitMainSec]).length >= this.cfg.maxOpenPositions)
       return reject('maks_posisi');
-    if (this.tradesToday >= this.cfg.maxTradesPerDay) return reject('maks_trade_harian');
     if (this.dailyPnlSol <= -this.cfg.dailyLossLimitSol) return reject('batas_rugi_harian');
     if (this.dailyPnlSol >= this.cfg.dailyProfitTargetSol) return reject('target_profit_harian');
+    // Saldo tersedia = saldo terealisasi - eksposur posisi terbuka.
+    // Tanpa ini 3 posisi dobel (0,6 SOL) bisa dibuka dari modal
+    // 0,5 SOL dan saldo paper bisa minus tanpa arti.
+    const sizeSol = this.sizeFor(sig);
+    const exposure = this.open
+      .filter(p => !p.exits[this.cfg.exitMainSec])
+      .reduce((a, p) => a + p.sizeSol, 0);
+    if (sizeSol > this.balanceSol - exposure + 1e-9)
+      return reject('saldo_tidak_cukup');
     const pos = {
       id: ++this._seq, key: sig.key, mint: sig.mint || null, pool: sig.pool || null,
       venue: sig.venue, entryPriceSol: sig.entryPriceSol, mcUsd: sig.mcUsd,
-      momentumPct: sig.momentumPct, trades60: sig.trades60,
+      momentumPct: sig.momentumPct, momentumSpanSec: sig.momentumSpanSec ?? null,
+      trades60: sig.trades60,
       uniqueBuyers: sig.uniqueBuyers, buyShare: sig.buyShare ?? null,
       netBuySol: sig.netBuySol,
-      sizeSol: this.sizeFor(sig), openedAt: now,
+      sizeSol, openedAt: now,
       lastPriceSol: sig.entryPriceSol, lastMcUsd: sig.mcUsd ?? null,
       lastTradeAt: now, exits: {},
     };
@@ -128,10 +138,12 @@ export class PaperEngine {
     const rec = { group, key: sig.key, mint: sig.mint || null,
       pool: sig.pool || null, venue: sig.venue,
       entryPriceSol: sig.entryPriceSol, mcUsd: sig.mcUsd ?? null,
-      momentumPct: sig.momentumPct, trades60: sig.trades60,
+      momentumPct: sig.momentumPct, momentumSpanSec: sig.momentumSpanSec ?? null,
+      trades60: sig.trades60,
       uniqueBuyers: sig.uniqueBuyers, buyShare: sig.buyShare ?? null,
       netBuySol: sig.netBuySol, openedAt: now,
-      lastPriceSol: sig.entryPriceSol, lastTradeAt: now };
+      lastPriceSol: sig.entryPriceSol, lastMcUsd: sig.mcUsd ?? null,
+      lastTradeAt: now };
     this.shadowOpen.push(rec);
     this.shadowAgg[group].signals++;
     return rec;
@@ -202,26 +214,43 @@ export class PaperEngine {
     if (this.closed.length > this.cfg.maxClosedKept)
       this.closed.splice(0, this.closed.length - this.cfg.maxClosedKept);
   }
-  // Trade masuk: update harga terakhir + tutup exit yang deadline-nya lewat.
+  // Trade masuk: tutup exit yang deadline-nya lewat dengan harga
+  // terakhir PADA/SEBELUM deadline, bukan harga trade pertama
+  // sesudahnya. Exit 61dtk yang ditutup trade di detik 70 dengan
+  // harga detik 70 bukan exit 61dtk — hold dan hasilnya meleset
+  // dari label, dan stale tidak pernah terpicu. Trade tepat di
+  // deadline memakai harga trade itu.
   onTrade(trade, now = Date.now()) {
     const closed = [];
     for (const pos of this.open) {
       if (pos.key !== trade.key || !(trade.priceSol > 0)) continue;
+      for (const sec of this.cfg.exitsShadowSec) {
+        const deadline = pos.openedAt + sec * 1000;
+        if (!pos.exits[sec] && now >= deadline) {
+          const atDeadline = now === deadline;
+          closed.push(this._closeExit(pos, sec,
+            atDeadline ? trade.priceSol : pos.lastPriceSol,
+            atDeadline ? now : pos.lastTradeAt, now,
+            atDeadline ? (trade.mcUsd ?? null) : (pos.lastMcUsd ?? null)));
+        }
+      }
       pos.lastPriceSol = trade.priceSol;
       if (trade.mcUsd != null) pos.lastMcUsd = trade.mcUsd;
       pos.lastTradeAt = now;
-      for (const sec of this.cfg.exitsShadowSec) {
-        if (!pos.exits[sec] && now - pos.openedAt >= sec * 1000)
-          closed.push(this._closeExit(pos, sec, trade.priceSol, now, now, trade.mcUsd ?? null));
-      }
     }
     this.shadowOpen = this.shadowOpen.filter(rec => {
       if (rec.key !== trade.key || !(trade.priceSol > 0)) return true;
-      rec.lastPriceSol = trade.priceSol; rec.lastTradeAt = now;
-      if (now - rec.openedAt >= this.cfg.exitMainSec * 1000) {
-        this._closeShadow(rec, trade.priceSol, now, now);
+      const deadline = rec.openedAt + this.cfg.exitMainSec * 1000;
+      if (now >= deadline) {
+        const atDeadline = now === deadline;
+        this._closeShadow(rec,
+          atDeadline ? trade.priceSol : rec.lastPriceSol,
+          atDeadline ? now : rec.lastTradeAt, now);
         return false;
       }
+      rec.lastPriceSol = trade.priceSol;
+      if (trade.mcUsd != null) rec.lastMcUsd = trade.mcUsd;
+      rec.lastTradeAt = now;
       return true;
     });
     this._prune();
@@ -247,7 +276,10 @@ export class PaperEngine {
     this._prune();
     return closed;
   }
-  stats() {
+  stats(now = Date.now()) {
+    // Tanpa roll di sini, sesudah tengah malam WIB Mini App tetap
+    // menampilkan PnL/trade kemarin berlabel hari ini.
+    this._rollDay(now);
     const exits = {};
     for (const sec of this.cfg.exitsShadowSec) {
       const a = this.agg[sec];

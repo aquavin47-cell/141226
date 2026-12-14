@@ -32,16 +32,19 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
   const t0 = 2_000_000;
   for (let i = 0; i < 12; i++)
     d.add(trade({ owner: `b${i}`, priceSol: 1e-7 * (1 + i * 0.05) }), t0 + i * 100);
-  ok(d.stats.rejectedMomentum >= 1, 'momentum >15% ditolak');
   ok(d.add(trade({ owner: 'bz', priceSol: 1.6e-7 }), t0 + 2000) === null, 'spike tidak jadi sinyal');
+  ok(d.stats.rejectedMomentum >= 1, 'momentum >15% ditolak saat konfirmasi');
 }
 // --- Detector: cap +15% gate utama + shadow tertolak tercatat ---
 {
   const d = new BurstDetector();
   const t0 = 2_500_000;
   // Momentum naik ke +20% dalam burst: di atas cap 15, di bawah cap lama 35.
-  for (let i = 0; i < 12; i++)
-    d.add(trade({ owner: `b${i}`, priceSol: 1e-7 * (1 + i * 0.2 / 11) }), t0 + i * 100);
+  for (let i = 0; i < 10; i++)
+    d.add(trade({ owner: `b${i}`, priceSol: 1e-7 * (1 + i * 0.2 / 9) }), t0 + i * 100);
+  // Grup ditolak wajib buy konfirmasi sama seperti lolos.
+  ok(d.drainRejectedMomentum().length === 0, 'tanpa konfirmasi belum tercatat shadow ditolak');
+  d.add(trade({ owner: 'bz', priceSol: 1.2e-7 }), t0 + 1500);
   ok(d.stats.accepted === 0, 'momentum +20% tidak jadi entry (cap +15%)');
   const rej = d.drainRejectedMomentum();
   ok(rej.length === 1 && rej[0].label === 'ditolak_momentum_cap'
@@ -59,8 +62,8 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
   p.recordShadow({ ...base, momentumPct: 5 }, 'lolos_momentum_cap', t0);
   p.recordShadow({ ...base, key: 'KT', mint: 'KT', momentumPct: 25 },
     'ditolak_momentum_cap', t0);
-  p.onTrade(trade({ key: 'KS', mint: 'KS', priceSol: 1.1e-7 }), t0 + 62000);
-  p.onTrade(trade({ key: 'KT', mint: 'KT', priceSol: 0.9e-7 }), t0 + 62000);
+  p.onTrade(trade({ key: 'KS', mint: 'KS', priceSol: 1.1e-7 }), t0 + 61000);
+  p.onTrade(trade({ key: 'KT', mint: 'KT', priceSol: 0.9e-7 }), t0 + 61000);
   const mc = p.stats().momentumCap;
   ok(mc.lolos_momentum_cap.n === 1
     && Math.abs(mc.lolos_momentum_cap.expectancyNetPct - 7) < 0.01,
@@ -108,7 +111,7 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
   const r = p.openSignal(sig, t0);
   ok(r.opened && r.opened.sizeSol === 0.2, 'sizing dobel MC kecil momentum rendah');
   ok(p.openSignal(sig, t0).rejected === 'posisi_sama_terbuka', 'posisi sama ditolak');
-  const closed = p.onTrade(trade({ priceSol: 1.1e-7, mcUsd: undefined }), t0 + 62000);
+  const closed = p.onTrade(trade({ priceSol: 1.1e-7, mcUsd: undefined }), t0 + 61000);
   const ex61 = closed.find(e => e.sec === 61);
   ok(ex61 && Math.abs(ex61.netPct - 7) < 0.01, 'exit61 net +7%');
   ok(Math.abs(p.dailyPnlSol - 0.014) < 1e-9, 'PnL harian dari exit61');
@@ -172,7 +175,7 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
     mcUsd: 10000, momentumPct: 5, trades60: 12, uniqueBuyers: 6, buyShare: 0.75, netBuySol: 3 };
   p.openSignal(sig, t0);
   p.recordShadow(sig, 'lolos_momentum_cap', t0);
-  p.onTrade(trade({ key: 'KR', mint: 'KR', priceSol: 1.1e-7 }), t0 + 62000);
+  p.onTrade(trade({ key: 'KR', mint: 'KR', priceSol: 1.1e-7 }), t0 + 61000);
   ok(p.signals === 1 && p.balanceSol !== 0.5, 'sebelum reset ada data');
   const at = p.reset(t0 + 70000);
   ok(p.balanceSol === 0.5 && p.signals === 0 && p.tradesToday === 0
@@ -206,5 +209,75 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
   const gj = await good.json();
   ok(good.status === 200 && gj.ok && resets === 1, 'reset dengan konfirmasi RESET jalan');
   srv.close();
+}
+// --- Audit data: konfirmasi revalidasi burst kedaluwarsa ---
+{
+  const d = new BurstDetector();
+  const t0 = 5_000_000;
+  // 10 trade di awal jendela, trigger di trade ke-10 (t0+900).
+  for (let i = 0; i < 10; i++) d.add(trade({ owner: `b${i}` }), t0 + i * 100);
+  // Konfirmasi 2,5dtk kemudian tapi harga... jendela masih utuh:
+  // geser skenario: trigger dibuat dari trade tua.
+  const d2 = new BurstDetector();
+  for (let i = 0; i < 9; i++) d2.add(trade({ owner: `b${i}` }), t0 + i * 100);
+  d2.add(trade({ owner: 'b9' }), t0 + 59500); // trigger, jendela 60dtk pas
+  const sig = d2.add(trade({ owner: 'bz' }), t0 + 62000); // 9 trade awal kedaluwarsa
+  ok(sig === null && d2.stats.rejectedConfirmationBurst === 1,
+    'konfirmasi sesudah burst kedaluwarsa tidak jadi sinyal');
+  ok(d.stats.pending >= 0, 'detector pending terbaca');
+}
+// --- Audit data: exit61 harga deadline, bukan trade sesudahnya ---
+{
+  const p = new PaperEngine();
+  const t0 = Date.now();
+  const sig = { key: 'KD', mint: 'KD', venue: 'pumpswap', entryPriceSol: 1e-7,
+    mcUsd: 10000, momentumPct: 0, trades60: 12, uniqueBuyers: 6, netBuySol: 3 };
+  p.openSignal(sig, t0);
+  p.onTrade(trade({ key: 'KD', mint: 'KD', priceSol: 1.2e-7, mcUsd: 12000 }), t0 + 60000);
+  const closed = p.onTrade(trade({ key: 'KD', mint: 'KD', priceSol: 2e-7, mcUsd: 20000 }), t0 + 70000);
+  const ex61 = closed.find(e => e.sec === 61);
+  ok(ex61 && Math.abs(ex61.netPct - 17) < 0.01 && ex61.holdSec === 60,
+    'exit61 memakai harga terakhir sebelum deadline (+20% gross)');
+  ok(ex61.mcExitUsd === 12000, 'MC exit dari trade sebelum deadline');
+}
+// --- Audit data: saldo tersedia + tanpa batas 50 trade/hari ---
+{
+  const p = new PaperEngine();
+  const t0 = Date.now();
+  const mk = k => ({ key: k, mint: k, venue: 'pumpswap', entryPriceSol: 1e-7,
+    mcUsd: 10000, momentumPct: 0, trades60: 12, uniqueBuyers: 6, netBuySol: 3 });
+  ok(p.openSignal(mk('A1'), t0).opened, 'posisi dobel 1 dari saldo 0,5');
+  ok(p.openSignal(mk('A2'), t0).opened, 'posisi dobel 2 dari saldo 0,5');
+  ok(p.openSignal(mk('A3'), t0).rejected === 'saldo_tidak_cukup',
+    'posisi dobel 3 ditolak saldo tersedia (0,6 > 0,5)');
+  const p2 = new PaperEngine({ startBalanceSol: 100, maxOpenPositions: 100 });
+  let opened = 0;
+  for (let i = 0; i < 60; i++) if (p2.openSignal(mk('B' + i), t0).opened) opened++;
+  ok(opened === 60 && p2.tradesToday === 60, 'tidak ada batas 50 trade per hari');
+}
+// --- Audit data: harga spot reserves bebas fee ---
+{
+  const b = Buffer.alloc(160);
+  Buffer.from('bddb7fd34ee661ee', 'hex').copy(b, 0);
+  b.writeBigUInt64LE(505000000n, 40);      // user bayar 0,505 SOL (termasuk fee)
+  b.writeBigUInt64LE(5000000000000n, 48);  // terima 5 jt token
+  b[56] = 1;
+  b.writeBigUInt64LE(100000000000n, 97);   // virtual SOL 100
+  b.writeBigUInt64LE(1000000000000000n, 105); // virtual token 1 miliar
+  const evs = parsePumpEvents([`Program data: ${b.toString('base64')}`], 'sigSpot');
+  ok(evs.length === 1 && Math.abs(evs[0].priceSol - 1e-7) < 1e-12
+    && evs[0].priceSource === 'virtual_reserves_spot',
+    'harga bonding spot reserves, bukan harga eksekusi berfee');
+  const s = Buffer.alloc(500);
+  Buffer.from([62, 47, 55, 10, 165, 3, 220, 42]).copy(s, 0); // sell
+  s.writeBigUInt64LE(5000000000000n, 16);  // base 5 jt token
+  s.writeBigUInt64LE(100000000000000n, 48); // pool base reserves 100 jt token
+  s.writeBigUInt64LE(9000000000n, 56);     // pool quote vault 9 SOL
+  s.writeBigUInt64LE(495000000n, 112);     // user terima 0,495 SOL (sesudah fee)
+  s.writeBigInt64LE(1000000000n, 392);     // virtual quote +1 SOL (i128 lo)
+  const sevs = parsePumpSwapEvents([`Program data: ${s.toString('base64')}`], 'sigSpot2');
+  ok(sevs.length === 1 && Math.abs(sevs[0].priceSol - 1e-7) < 1e-12
+    && sevs[0].priceSource === 'pool_reserves_spot',
+    'harga pumpswap spot reserves efektif, bukan harga eksekusi berfee');
 }
 console.log(`test PASS ${n} check`);

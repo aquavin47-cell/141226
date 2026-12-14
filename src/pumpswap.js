@@ -72,9 +72,23 @@ export function parsePumpSwapEvents(logs = [], signature = null) {
     }
     const tokens = Number(baseRaw) / 1e6;
     const sol = Number(userQuoteRaw) / 1e9;
+    // Harga spot dari reserves pool sesudah trade:
+    // effective quote = vault + virtual_quote_reserves.
+    // userQuote/tokens termasuk fee (buy terinflasi, sell
+    // terdeflasi) — bias sisi yang sama seperti bonding.
+    const baseResRaw = u64(b, 48), quoteResRaw = u64(b, 56);
+    let spotPriceSol = null;
+    if (baseResRaw > 0n && quoteResRaw != null && virtualQuoteReserves != null) {
+      const effQuote = Number(quoteResRaw + virtualQuoteReserves) / 1e9;
+      const baseRes = Number(baseResRaw) / 1e6;
+      if (effQuote > 0 && baseRes > 0) spotPriceSol = effQuote / baseRes;
+    }
     out.push({
       side, pool: pk(b, 120), owner: pk(b, 152), coinCreator: pk(b, 312),
-      baseRaw, userQuoteRaw, tokens, sol, priceSol: tokens ? sol / tokens : null,
+      baseRaw, userQuoteRaw, tokens, sol,
+      tradePriceSol: tokens ? sol / tokens : null,
+      priceSol: spotPriceSol ?? (tokens ? sol / tokens : null),
+      priceSource: spotPriceSol != null ? 'pool_reserves_spot' : 'trade_amount_fallback',
       poolBaseReservesRaw: u64(b, 48), poolQuoteReservesRaw: u64(b, 56),
       virtualQuoteReserves, baseSupplyRaw,
       feeBps: { lp: num(u64(b, 72)), protocol: num(u64(b, 88)), creator: num(u64(b, 344)) },

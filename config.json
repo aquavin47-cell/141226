@@ -13,7 +13,6 @@
   "max_mc_usd": 35000,
   "max_momentum_pct": 15,
   "max_open_positions": 3,
-  "max_trades_per_day": 50,
   "min_buy_share": 0.6,
   "min_mc_usd": 6000,
   "min_net_buy_sol": 1,
