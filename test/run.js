@@ -1,0 +1,116 @@
+import assert from 'node:assert';
+import { BurstDetector } from '../src/detector.js';
+import { PaperEngine, wibDay } from '../src/paper.js';
+import { parsePumpEvents } from '../src/burst-event.js';
+import { parsePumpSwapEvents } from '../src/pumpswap.js';
+
+let n = 0;
+const ok = (cond, msg) => { assert(cond, msg); n++; };
+const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
+  owner: 'b0', side: 'buy', sol: 0.5, tokens: 5e6, priceSol: 1e-7,
+  mcSol: 100, mcUsd: 10000, ...over });
+
+// --- Detector: burst + konfirmasi ---
+{
+  const d = new BurstDetector();
+  const t0 = 1_000_000;
+  let sig = null;
+  // Trigger di trade ke-10, buy berikutnya dalam burst = konfirmasi.
+  for (let i = 0; i < 12; i++)
+    sig = d.add(trade({ owner: `b${i}` }), t0 + i * 100) || sig;
+  ok(sig !== null, 'sinyal sesudah buy konfirmasi dalam burst');
+  ok(sig && sig.trades60 >= 10 && sig.uniqueBuyers >= 4, 'sinyal sesudah konfirmasi');
+  ok(sig.mcUsd === 10000 && sig.netBuySol >= 1, 'metrik sinyal');
+  // Cooldown 600dtk: burst kedua langsung tidak jadi sinyal.
+  for (let i = 0; i < 12; i++) d.add(trade({ owner: `c${i}` }), t0 + 3000 + i * 100);
+  ok(d.add(trade({ owner: 'cz' }), t0 + 5000) === null, 'cooldown menahan sinyal kedua');
+}
+// --- Detector: spike momentum ditolak ---
+{
+  const d = new BurstDetector();
+  const t0 = 2_000_000;
+  for (let i = 0; i < 12; i++)
+    d.add(trade({ owner: `b${i}`, priceSol: 1e-7 * (1 + i * 0.05) }), t0 + i * 100);
+  ok(d.stats.rejectedMomentum >= 1, 'momentum >35% ditolak');
+  ok(d.add(trade({ owner: 'bz', priceSol: 1.6e-7 }), t0 + 2000) === null, 'spike tidak jadi sinyal');
+}
+// --- Detector: MC di luar band + buyer unik kurang ---
+{
+  const d = new BurstDetector();
+  const t0 = 3_000_000;
+  for (let i = 0; i < 12; i++)
+    d.add(trade({ owner: `b${i}`, mcUsd: 50000 }), t0 + i * 100);
+  ok(d.stats.rejectedMc >= 1, 'MC >$20K ditolak');
+  const d2 = new BurstDetector();
+  for (let i = 0; i < 12; i++)
+    d2.add(trade({ owner: 'sama' }), t0 + i * 100);
+  ok(d2.add(trade({ owner: 'sama' }), t0 + 2000) === null, 'buyer unik <4 tidak sinyal');
+}
+// --- Detector: konfirmasi kedaluwarsa ---
+{
+  const d = new BurstDetector();
+  const t0 = 4_000_000;
+  for (let i = 0; i < 10; i++) d.add(trade({ owner: `b${i}` }), t0 + i * 100);
+  ok(d.add(trade({ owner: 'bz' }), t0 + 10000) === null, 'konfirmasi >3dtk kedaluwarsa');
+  ok(d.stats.rejectedNoConfirmation >= 1, 'kedaluwarsa terhitung');
+}
+// --- Paper: sizing, exit, risk ---
+{
+  const p = new PaperEngine();
+  const sig = { key: 'K1', mint: 'K1', venue: 'pumpswap', entryPriceSol: 1e-7,
+    mcUsd: 10000, momentumPct: 5, trades60: 12, uniqueBuyers: 6, netBuySol: 3 };
+  const t0 = Date.now();
+  const r = p.openSignal(sig, t0);
+  ok(r.opened && r.opened.sizeSol === 0.1, 'size tetap 0,1 SOL');
+  ok(p.openSignal(sig, t0).rejected === 'posisi_sama_terbuka', 'posisi sama ditolak');
+  const closed = p.onTrade(trade({ priceSol: 1.1e-7 }), t0 + 62000);
+  const ex61 = closed.find(e => e.sec === 61);
+  ok(ex61 && Math.abs(ex61.netPct - 7) < 0.01, 'exit61 net +7%');
+  ok(Math.abs(p.dailyPnlSol - 0.007) < 1e-9, 'PnL harian dari exit61');
+  ok(p.stats().exits.exit30s.n === 1 && p.stats().exits.exit90s.n === 0, 'shadow 30 jalan, 90 belum');
+  // Size rata: MC/momentum apa pun tetap 0,1 SOL.
+  ok(p.sizeFor({ mcUsd: 18000, momentumPct: 5 }) === 0.1, 'size rata MC besar');
+  ok(p.sizeFor({ mcUsd: 5000, momentumPct: 0 }) === 0.1, 'size rata MC kecil');
+}
+// --- Paper: stale sweep + batas harian ---
+{
+  const p = new PaperEngine();
+  const t0 = Date.now();
+  p.openSignal({ key: 'K2', mint: 'K2', venue: 'bonding', entryPriceSol: 1e-7,
+    mcUsd: 5000, momentumPct: 0, trades60: 10, uniqueBuyers: 4, netBuySol: 1 }, t0);
+  const closed = p.sweep(t0 + 200000);
+  ok(closed.length === 3 && closed.every(e => e.stale), 'sweep stale semua exit');
+  ok(p.open.length === 0 && p.closed.length === 1, 'posisi pindah closed');
+  const p2 = new PaperEngine();
+  p2.dailyPnlSol = -0.2;
+  ok(p2.openSignal({ key: 'K3', entryPriceSol: 1e-7, mcUsd: 5000, momentumPct: 0 },
+    Date.now()).rejected === 'batas_rugi_harian', 'batas rugi harian menahan entry');
+  const p3 = new PaperEngine();
+  p3.dailyPnlSol = 1;
+  ok(p3.openSignal({ key: 'K3', entryPriceSol: 1e-7, mcUsd: 5000, momentumPct: 0 },
+    Date.now()).rejected === 'target_profit_harian', 'target profit menahan entry');
+  ok(/^\d{4}-\d{2}-\d{2}$/.test(wibDay()), 'format hari WIB');
+  // Serialize/restore.
+  const p4 = new PaperEngine({}, p.serialize());
+  ok(p4.balanceSol === p.balanceSol && p4.closed.length === 1, 'state restore');
+}
+// --- Decoder pump.fun sintetis ---
+{
+  const b = Buffer.alloc(89);
+  Buffer.from('bddb7fd34ee661ee', 'hex').copy(b, 0);
+  b.writeBigUInt64LE(500000000n, 40);   // 0,5 SOL
+  b.writeBigUInt64LE(5000000000000n, 48); // 5 jt token
+  b[56] = 1;
+  const evs = parsePumpEvents([`Program data: ${b.toString('base64')}`], 'sig1');
+  ok(evs.length === 1 && evs[0].side === 'buy' && evs[0].sol === 0.5, 'decode pump buy');
+}
+// --- Decoder PumpSwap sintetis ---
+{
+  const b = Buffer.alloc(500);
+  Buffer.from([103, 244, 82, 31, 44, 245, 119, 119]).copy(b, 0);
+  b.writeBigUInt64LE(5000000000000n, 16);  // base amount raw
+  b.writeBigUInt64LE(500000000n, 112);     // user quote 0,5 SOL
+  const evs = parsePumpSwapEvents([`Program data: ${b.toString('base64')}`], 'sig2');
+  ok(evs.length === 1 && evs[0].side === 'buy' && evs[0].sol === 0.5, 'decode pumpswap buy');
+}
+console.log(`test PASS ${n} check`);

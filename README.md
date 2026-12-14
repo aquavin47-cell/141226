@@ -1,0 +1,85 @@
+# choomr shadow — bot shadow/paper ala choomr
+
+**PAPER DIPAKSA di kode.** Tidak ada jalur live, tidak membaca
+private key, tidak mengirim transaksi. Bot ini hanya mengukur:
+apakah tiruan mekanis play choomr punya expectancy positif di
+stream kita, sebelum bicara uang asli.
+
+Dasar: wallet choomr 7.946 trade/47 hari, expectancy +2,61%/trade,
+hold median 61 detik, entry MC median ±$12K. Itu hasil wallet dia,
+**bukan janji replikasi ini**.
+
+## Aturan terpasang
+
+- Universe: token lama MC **$2K–$20K** (konversi harga SOL polling
+  5 menit, fallback harga terakhir diketahui). Token/pool yang
+  Create-nya teramati sesi ini (fresh launch / baru migrasi)
+  dikecualikan **6 jam**.
+- Venue: bonding curve pump.fun + PumpSwap, stream WebSocket
+  `logsSubscribe` commitment `confirmed`, decode event dari log
+  tanpa `getTransaction` per trade.
+- Trigger burst 60 detik: **≥10 trade, buyer unik ≥4, buy share
+  ≥0,6, net buy ≥1 SOL, momentum 60 detik ≤+35%** (jangan kejar
+  spike), lalu **konfirmasi 1 buy lanjutan dalam 3 detik** —
+  entry di harga trade konfirmasi. Cooldown 600 detik/token.
+- Exit mekanis **61 detik** (order paper), pembanding shadow
+  30/90 detik dari sinyal yang sama. Biaya model **3%** pulang-pergi.
+- Size tetap **0,1 SOL** per entry, rata untuk semua sinyal
+  (keputusan user 2026-12-14; sizing dobel dihapus).
+- Risk: maks 3 posisi, 50 trade/hari, berhenti entry bila rugi
+  harian 0,2 SOL atau profit harian +1 SOL (hari WIB).
+- State persisten atomik di `data/state.json`, log `data/choomr.jsonl`,
+  report berkala `data/choomr-report.jsonl`.
+- Mini App port **8790**: saldo paper, PnL hari ini, trade hari
+  ini, posisi open/close satu baris, detail dilipat, badge PAPER.
+
+## Jalan lokal
+
+```
+npm test
+npm run demo
+npm start
+```
+
+Smoke stream publik 20 detik (tanpa kredit API):
+
+```
+npm run smoke
+```
+
+## Deploy VPS (pm2)
+
+Sesudah repo GitHub dibuat dan di-clone di VPS:
+
+```
+cd ~/choomr && npm test
+```
+
+```
+pm2 start src/index.js --name choomr -- --choomr
+```
+
+Mini App: `http://<IP-VPS>:8790/`
+
+Opsional `.env` di folder bot: `HELIUS_API_KEY=...` hanya sebagai
+**failover** bila RPC publik diam. Stream utama tetap RPC publik
+gratis — stream PumpSwap membakar ±65 ribu kredit Helius/jam,
+jangan jadikan Helius endpoint utama.
+
+## Batas jujur
+
+- **Conviction sizing inti choomr tidak tertiru.** Size besar dia
+  expectancy +5,90% vs size kecil +1,72%, dan aturan mekanis
+  terbaik dari fitur kita hanya menangkap <15% keunggulan itu.
+  Bot ini memakai size rata 0,1 SOL, jadi keunggulan sizing
+  itu sengaja tidak ditiru.
+- **RPC publik bisa putus/throttle.** Notifikasi hilang = burst
+  tidak terlihat = sinyal hilang. Angka paper dari feed yang
+  bolong tidak sama dengan hasil wallet choomr.
+- **Expectancy belum terbukti.** Fill paper = harga trade terakhir
+  dikurangi biaya model 3%, bukan quote eksekusi nyata; slippage
+  MC $2–20K bisa lebih buruk. Validasi butuh ratusan sinyal
+  lintas jam, expectancy exit61 positif konsisten, stale rendah.
+- Umur token tidak diketahui persis: pengecualian fresh hanya
+  untuk Create yang teramati sesi ini. Token lama yang pool-nya
+  belum ter-resolve mint-nya tampil sebagai alamat pool di Mini App.

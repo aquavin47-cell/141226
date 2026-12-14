@@ -1,0 +1,1 @@
+{"description":"Bot shadow/paper ala choomr — PAPER dipaksa, tidak ada jalur live.","engines":{"node":">=20"},"name":"choomr-shadow","private":true,"scripts":{"demo":"node src/index.js --demo","smoke":"node src/index.js --smoke","start":"node src/index.js","test":"node test/run.js && node src/index.js --demo"},"type":"module","version":"0.1.0"}
