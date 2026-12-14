@@ -28,6 +28,10 @@ h3{margin:18px 0 6px;font-size:15px}
 .nav button.on{background:#1f6feb;color:#fff;border-color:#1f6feb;font-weight:700}
 .order{background:#10151e;border:1px solid #232b38;border-radius:10px;padding:10px 12px;margin:8px 0;font-size:14px}
 .order .sub{color:#8b95a5;font-size:12px;margin-top:3px;line-height:1.55}
+.reset{margin-top:18px;border:1px solid #3a2328;background:#160f12;border-radius:10px;padding:10px 12px}
+.reset button{background:#2a1215;color:#f85149;border:1px solid #6e222b;border-radius:8px;padding:8px 14px;font-size:14px;cursor:pointer}
+.reset button:disabled{opacity:.4;cursor:not-allowed}
+.reset input{background:#0b0e13;color:#e6e9ee;border:1px solid #232b38;border-radius:8px;padding:8px;width:130px;font-size:14px}
 @media(min-width:900px){.nav{position:sticky;top:0;background:#0b0e13;padding:8px 0;z-index:2}}
 </style></head><body>
 <h2 style="margin:0">choomr shadow <span class="badge">PAPER — bukan uang sungguhan</span></h2>
@@ -44,6 +48,18 @@ h3{margin:18px 0 6px;font-size:15px}
 <h3>Posisi terbuka</h3><div id="openList"></div>
 <h3>Terakhir ditutup (exit 61dtk)</h3><div id="closedList"></div>
 <details><summary>Detail performa &amp; sinyal</summary><div id="capSummary" style="font-size:14px;margin:8px 0"></div><pre class="mono" id="detail" style="white-space:pre-wrap"></pre></details>
+<div class="reset">
+<div class="mono" id="lastReset">reset terakhir: belum pernah</div>
+<div style="margin-top:8px"><button id="resetBtn" onclick="askReset()">Reset data</button></div>
+<div id="resetConfirm" style="display:none;margin-top:10px;font-size:14px">
+Hapus semua data paper dan mulai dari 0? Saldo balik 0,5 SOL, posisi terbuka dibuang, log dikosongkan. Bot dan stream tetap jalan.<br>
+<span class="mono">Ketik RESET untuk mengaktifkan tombol:</span><br>
+<input id="resetText" placeholder="RESET" oninput="document.getElementById('resetGo').disabled=this.value!=='RESET'">
+<button id="resetGo" disabled onclick="doReset()">Ya, reset semua data</button>
+<button onclick="cancelReset()">Batal</button>
+<div class="mono" id="resetMsg"></div>
+</div>
+</div>
 </div>
 <div id="pageOrders" style="display:none">
 <h3>Order terbuka — detail</h3><div id="ordersOpen"></div>
@@ -65,6 +81,18 @@ const trig=t=>'burst '+fmt(t.trades60,0)+' trade · buyer unik '+fmt(t.uniqueBuy
 const shadow=o=>Object.entries(o.shadowExits||{}).map(([sec,e])=>
  'exit '+sec+'dtk '+fmt(e.netPct,2)+'%'+(e.stale?' (stale)':'')).join(' · ');
 const cls=n=>n>0?'pos':n<0?'neg':'';
+function askReset(){document.getElementById('resetConfirm').style.display='';document.getElementById('resetText').focus();}
+function cancelReset(){document.getElementById('resetConfirm').style.display='none';document.getElementById('resetText').value='';document.getElementById('resetGo').disabled=true;}
+async function doReset(){
+ const msg=document.getElementById('resetMsg');
+ try{
+  const r=await fetch('/api/reset',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({confirm:'RESET'})});
+  const j=await r.json();
+  if(!r.ok||!j.ok) throw new Error(j.error||('HTTP '+r.status));
+  msg.textContent='data direset, mulai dari 0';
+  cancelReset(); load();
+ }catch(e){msg.textContent='gagal reset: '+e.message;}
+}
 async function load(){
  try{
   const s=await (await fetch('/api/state',{cache:'no-store'})).json();
@@ -74,6 +102,8 @@ async function load(){
   document.getElementById('bal').textContent=fmt(s.paper.balanceSol);
   const pnl=document.getElementById('pnl');pnl.textContent=fmt(s.paper.dailyPnlSol);pnl.className='v '+cls(s.paper.dailyPnlSol);
   document.getElementById('trades').textContent=s.paper.tradesToday;
+  document.getElementById('lastReset').textContent='reset terakhir: '+
+   (s.paper.lastResetAt?new Date(s.paper.lastResetAt).toLocaleString('id-ID',{hour12:false})+' WIB':'belum pernah');
   document.getElementById('open').textContent=s.openPositions.length;
   document.getElementById('openList').innerHTML=s.openPositions.map(p=>
    '<div class="row"><span>'+p.label+' <span class="mono">'+p.venue+' MC $'+Math.round(p.mcUsd)+'</span></span>'+
@@ -116,9 +146,26 @@ load();setInterval(load,3000);
 </script></body></html>`;
 }
 
-export function startMiniAppServer({ port, stateJson }) {
+export function startMiniAppServer({ port, stateJson, resetData }) {
   const server = http.createServer((req, res) => {
-    if (req.url === '/api/state') {
+    if (req.url === '/api/reset' && req.method === 'POST') {
+      // Konfirmasi kuat wajib: body JSON {confirm:'RESET'} persis.
+      // Tanpa itu endpoint menolak — tidak ada reset sekali klik.
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 4096) req.destroy(); });
+      req.on('end', () => {
+        let ok = false;
+        try { ok = JSON.parse(body)?.confirm === 'RESET'; } catch {}
+        if (!ok || !resetData) {
+          res.writeHead(400, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          res.end(JSON.stringify({ ok: false, error: 'konfirmasi RESET wajib' }));
+          return;
+        }
+        const out = resetData();
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(out));
+      });
+    } else if (req.url === '/api/state') {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(stateJson()));
     } else if (req.url === '/' || req.url === '/index.html') {

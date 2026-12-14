@@ -3,6 +3,7 @@ import { BurstDetector } from '../src/detector.js';
 import { PaperEngine, wibDay } from '../src/paper.js';
 import { parsePumpEvents } from '../src/burst-event.js';
 import { parsePumpSwapEvents } from '../src/pumpswap.js';
+import { renderMiniApp, startMiniAppServer } from '../src/miniapp.js';
 
 let n = 0;
 const ok = (cond, msg) => { assert(cond, msg); n++; };
@@ -162,5 +163,48 @@ const trade = (over = {}) => ({ key: 'K1', mint: 'K1', venue: 'pumpswap',
   b.writeBigUInt64LE(500000000n, 112);     // user quote 0,5 SOL
   const evs = parsePumpSwapEvents([`Program data: ${b.toString('base64')}`], 'sig2');
   ok(evs.length === 1 && evs[0].side === 'buy' && evs[0].sol === 0.5, 'decode pumpswap buy');
+}
+// --- Paper: reset data mulai dari 0 ---
+{
+  const p = new PaperEngine();
+  const t0 = Date.now();
+  const sig = { key: 'KR', mint: 'KR', venue: 'pumpswap', entryPriceSol: 1e-7,
+    mcUsd: 10000, momentumPct: 5, trades60: 12, uniqueBuyers: 6, buyShare: 0.75, netBuySol: 3 };
+  p.openSignal(sig, t0);
+  p.recordShadow(sig, 'lolos_momentum_cap', t0);
+  p.onTrade(trade({ key: 'KR', mint: 'KR', priceSol: 1.1e-7 }), t0 + 62000);
+  ok(p.signals === 1 && p.balanceSol !== 0.5, 'sebelum reset ada data');
+  const at = p.reset(t0 + 70000);
+  ok(p.balanceSol === 0.5 && p.signals === 0 && p.tradesToday === 0
+    && p.dailyPnlSol === 0 && p.open.length === 0 && p.closed.length === 0,
+    'reset: saldo 0,5, sinyal/trade/posisi nol');
+  ok(p.stats().momentumCap.lolos_momentum_cap.signals === 0
+    && p.stats().exits.exit61s.n === 0, 'reset: shadow cap dan agregat nol');
+  ok(at === t0 + 70000 && p.stats().lastResetAt === at, 'waktu reset tercatat');
+  const p2 = new PaperEngine({}, p.serialize());
+  ok(p2.lastResetAt === at && p2.balanceSol === 0.5, 'lastResetAt restore dari state');
+  // Sesudah reset bisa entry lagi (batas harian ikut nol).
+  ok(p.openSignal(sig, t0 + 80000).opened, 'entry jalan lagi sesudah reset');
+}
+// --- Mini App: tombol reset + endpoint konfirmasi ---
+{
+  const html = renderMiniApp();
+  ok(html.includes('Reset data') && html.includes("confirm:'RESET'")
+    && html.includes('reset terakhir'), 'UI tombol reset + konfirmasi ketik RESET');
+  let resets = 0;
+  const srv = startMiniAppServer({ port: 0,
+    stateJson: () => ({ ok: true }),
+    resetData: () => { resets++; return { ok: true, lastResetAt: 123 }; } });
+  await new Promise(r => srv.once('listening', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const bad = await fetch(`${base}/api/reset`, { method: 'POST',
+    headers: { 'content-type': 'application/json' }, body: '{}' });
+  ok(bad.status === 400 && resets === 0, 'reset tanpa konfirmasi RESET ditolak');
+  const good = await fetch(`${base}/api/reset`, { method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ confirm: 'RESET' }) });
+  const gj = await good.json();
+  ok(good.status === 200 && gj.ok && resets === 1, 'reset dengan konfirmasi RESET jalan');
+  srv.close();
 }
 console.log(`test PASS ${n} check`);

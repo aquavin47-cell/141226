@@ -45,6 +45,15 @@ hold median 61 detik, entry MC median ±$12K. Itu hasil wallet dia,
   performa & sinyal dilipat) + sub menu **Orders** berisi detail
   open/close: MC entry→sekarang/exit, size, umur/hold, trigger
   burst, hasil net, stale, pembanding exit 30/90dtk. Badge PAPER.
+- Tombol **Reset data** di bawah detail performa Dashboard:
+  konfirmasi dua langkah (klik, lalu ketik `RESET`) mengosongkan
+  semua data paper mulai dari 0 — saldo balik 0,5 SOL, posisi
+  terbuka dibuang, log jsonl dikosongkan — tanpa restart proses,
+  stream tetap jalan. Waktu reset terakhir tampil di Mini App.
+  **Risiko:** Mini App terbuka di IP publik tanpa login, jadi
+  siapa pun yang tahu alamatnya dan mengetik RESET bisa mereset
+  data paper ini. Yang hilang hanya data simulasi, bukan uang,
+  tapi sampel validasi bisa terhapus orang lain.
 
 ## Jalan lokal
 

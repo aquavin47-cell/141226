@@ -180,6 +180,25 @@ function processTrade(trade, now = Date.now()) {
   saveState();
 }
 
+// Reset data paper dari Mini App: state nol, log jsonl dikosongkan,
+// proses dan stream tetap jalan (detector/universe tidak dibuang).
+function resetData(now = Date.now()) {
+  paper.reset(now);
+  recentSignals.length = 0;
+  stats.notifications = 0; stats.wsBytes = 0; stats.trades = 0;
+  stats.decodedPump = 0; stats.decodedPumpSwap = 0;
+  stats.duplicates = 0; stats.rejectedFresh = 0; stats.outOfBand = 0;
+  stats.startedAt = now; stats.lastTradeAt = null;
+  for (const f of ['choomr.jsonl', 'choomr.jsonl.1',
+                   'choomr-report.jsonl', 'choomr-report.jsonl.1']) {
+    try { fs.writeFileSync(path.join(dataDir, f), ''); } catch {}
+  }
+  append('choomr.jsonl', { event: 'reset_data', at: now });
+  saveState();
+  console.log('[choomr] data paper direset dari Mini App, mulai dari 0');
+  return { ok: true, lastResetAt: paper.lastResetAt };
+}
+
 function stateJson() {
   const trunc = k => k ? `${String(k).slice(0, 4)}…${String(k).slice(-4)}` : '–';
   const now = Date.now();
@@ -382,7 +401,7 @@ setInterval(() => { // sweep exit + cleanup + simpan state
 }, 5000);
 setInterval(() => { try { report(); } catch (e) { console.log(`[choomr] report gagal: ${e.message}`); } },
   cfg.report_sec * 1000);
-if (!SMOKE) startMiniAppServer({ port: cfg.miniapp_port, stateJson });
+if (!SMOKE) startMiniAppServer({ port: cfg.miniapp_port, stateJson, resetData });
 for (const sigName of ['SIGTERM', 'SIGINT']) {
   process.on(sigName, () => {
     stopping = true; saveState();

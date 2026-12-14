@@ -37,6 +37,7 @@ export class PaperEngine {
     this._shadowClosedQueue = [];
     this.rejectedRisk = saved?.rejectedRisk ?? {};
     this._seq = saved?.seq ?? 0;
+    this.lastResetAt = saved?.lastResetAt ?? null;
   }
   serialize() {
     const momentumCap = {};
@@ -52,7 +53,31 @@ export class PaperEngine {
       open: this.open, closed: this.closed.slice(-this.cfg.maxClosedKept),
       agg: this.agg, signals: this.signals, rejectedRisk: this.rejectedRisk,
       shadowOpen: this.shadowOpen, shadowAgg: this.shadowAgg,
-      seq: this._seq };
+      seq: this._seq, lastResetAt: this.lastResetAt };
+  }
+  // Reset semua data paper mulai dari 0 (tombol Mini App).
+  // Posisi terbuka dibuang, saldo balik modal awal, agregat dan
+  // shadow momentum cap nol. Konfigurasi strategi tidak berubah.
+  reset(now = Date.now()) {
+    this.balanceSol = this.cfg.startBalanceSol;
+    this.day = wibDay(now);
+    this.tradesToday = 0;
+    this.dailyPnlSol = 0;
+    this.open = [];
+    this.closed = [];
+    this.agg = {};
+    for (const sec of this.cfg.exitsShadowSec)
+      this.agg[sec] = { n: 0, wins: 0, sumNet: 0, sumPnl: 0, stale: 0 };
+    this.signals = 0;
+    this.shadowOpen = [];
+    this.shadowAgg = {};
+    for (const g of ['lolos_momentum_cap', 'ditolak_momentum_cap'])
+      this.shadowAgg[g] = { signals: 0, n: 0, wins: 0, sumNet: 0, stale: 0 };
+    this._shadowClosedQueue = [];
+    this.rejectedRisk = {};
+    this._seq = 0;
+    this.lastResetAt = now;
+    return this.lastResetAt;
   }
   _rollDay(now) {
     const d = wibDay(now);
@@ -241,6 +266,7 @@ export class PaperEngine {
     }
     return { balanceSol: this.balanceSol, day: this.day, momentumCap,
       tradesToday: this.tradesToday, dailyPnlSol: this.dailyPnlSol,
-      signals: this.signals, rejectedRisk: this.rejectedRisk, exits };
+      signals: this.signals, rejectedRisk: this.rejectedRisk, exits,
+      lastResetAt: this.lastResetAt };
   }
 }
